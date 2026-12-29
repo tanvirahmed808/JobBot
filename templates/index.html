@@ -1,0 +1,857 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JobBot</title>
+<style>
+  :root { --bg:#f3f5f9; --card:#fff; --ink:#18202c; --mute:#627084; --line:#e1e6ee; --brand:#2459d6; --brand-d:#1b47b0; --brand-l:#eaf0ff;
+          --ok:#12784a; --ok-l:#e5f5ec; --warn:#a85f00; --warn-l:#fff4dc; --bad:#b3261e; --bad-l:#fdeceb; --shadow:0 1px 2px rgba(20,30,50,.05), 0 4px 14px rgba(20,30,50,.05); }
+  * { box-sizing: border-box; }
+  html { scroll-behavior:smooth; }
+  body { margin:0; font:14px/1.5 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; background:var(--bg); color:var(--ink); -webkit-font-smoothing:antialiased; }
+  a { color:var(--brand); }
+  header { background:var(--card); border-bottom:1px solid var(--line); padding:10px 24px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; position:sticky; top:0; z-index:5; box-shadow:0 1px 6px rgba(20,30,50,.05); }
+  header h1 { font-size:18px; margin:0 10px 0 0; display:flex; align-items:center; gap:9px; letter-spacing:-.2px; }
+  header h1::before { content:"J"; display:inline-flex; align-items:center; justify-content:center; width:30px; height:30px; border-radius:9px; background:linear-gradient(135deg,#3b7bff,#1b47b0); color:#fff; font-size:16px; font-weight:700; }
+  #status { flex:1; min-width:220px; color:var(--mute); background:var(--bg); border-radius:999px; padding:6px 14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#a0a8b3; margin-right:8px; }
+  .dot.on { background:#1aa866; box-shadow:0 0 0 0 rgba(26,168,102,.55); animation:pulse 1.8s infinite; }
+  @keyframes pulse { 70% { box-shadow:0 0 0 7px rgba(26,168,102,0); } 100% { box-shadow:0 0 0 0 rgba(26,168,102,0); } }
+  button { font:inherit; color:var(--ink); border:1px solid var(--line); background:var(--card); border-radius:8px; padding:7px 14px; cursor:pointer; transition:background .12s, border-color .12s, box-shadow .12s; }
+  button:hover:not(:disabled) { border-color:#c3ccd9; background:#f8fafc; }
+  button:active:not(:disabled) { transform:translateY(1px); }
+  button.primary { background:var(--brand); border-color:var(--brand); color:#fff; font-weight:600; box-shadow:0 1px 2px rgba(36,89,214,.35); }
+  button.primary:hover:not(:disabled) { background:var(--brand-d); border-color:var(--brand-d); }
+  button.danger { color:var(--bad); }
+  button.danger:hover:not(:disabled) { background:var(--bad-l); border-color:#f2c1bd; }
+  button.small { padding:3px 9px; font-size:12px; border-radius:6px; }
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline:2px solid var(--brand); outline-offset:1px; }
+  nav { display:flex; gap:4px; padding:14px 24px 0; flex-wrap:wrap; max-width:1280px; margin:0 auto; }
+  nav button { border-radius:999px; border-color:transparent; background:transparent; color:var(--mute); padding:7px 15px; }
+  nav button:hover:not(:disabled) { background:#e8ecf3; border-color:transparent; color:var(--ink); }
+  nav button.active, nav button.active:hover { color:var(--brand); font-weight:600; background:var(--brand-l); border-color:transparent; }
+  .badge { background:var(--bad); color:#fff; border-radius:10px; padding:1px 7px; font-size:11px; font-weight:600; margin-left:5px; }
+  main { padding:12px 24px 48px; max-width:1280px; margin:0 auto; }
+  section { display:none; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:22px; box-shadow:var(--shadow); }
+  section.active { display:block; animation:fade .18s ease-out; }
+  @keyframes fade { from { opacity:0; transform:translateY(4px); } }
+  h2 { font-size:15px; margin:24px 0 8px; letter-spacing:-.1px; } h2:first-child { margin-top:0; }
+  .hint { color:var(--mute); font-size:13px; margin:0 0 10px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:12px 18px; }
+  label.f { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--mute); }
+  label.c { display:flex; gap:8px; align-items:center; padding-top:16px; }
+  input[type=checkbox] { width:16px; height:16px; accent-color:var(--brand); flex:none; }
+  input[type=text], input[type=number], input[type=search], input[type=date], input[type=password], input[type=email], input:not([type]), textarea, select { font:inherit; color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:7px 10px; width:100%; background:#fff; transition:border-color .12s, box-shadow .12s; }
+  input:hover, textarea:hover, select:hover { border-color:#c3ccd9; }
+  input:focus, textarea:focus, select:focus { border-color:var(--brand); box-shadow:0 0 0 3px rgba(36,89,214,.14); outline:none; }
+  input[type=file] { font-size:12px; color:var(--mute); }
+  input[type=file]::file-selector-button { font:inherit; border:1px solid var(--line); background:#f8fafc; border-radius:6px; padding:5px 10px; margin-right:8px; cursor:pointer; }
+  textarea { min-height:110px; resize:vertical; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:11px; color:var(--mute); font-weight:600; text-transform:uppercase; letter-spacing:.4px; background:#f8fafc; }
+  tbody tr:hover td { background:#fafbfd; }
+  td.url a { color:var(--brand); text-decoration:none; word-break:break-all; } td.url a:hover { text-decoration:underline; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:12px; margin-bottom:16px; }
+  .tile { border:1px solid var(--line); border-radius:12px; padding:12px 16px; min-width:0; background:linear-gradient(180deg,#fff,#fafbfd); transition:transform .12s, box-shadow .12s, border-color .12s; }
+  .tile b { display:block; font-size:26px; line-height:1.2; letter-spacing:-.5px; }
+  header select { width:auto; max-width:185px; }
+  button:disabled, select:disabled { opacity:.5; cursor:not-allowed; }
+  .tile[onclick] { cursor:pointer; } .tile[onclick]:hover { border-color:var(--brand); box-shadow:var(--shadow); transform:translateY(-1px); }
+  .tile span { color:var(--mute); font-size:12px; }
+  .st { display:inline-block; font-size:11px; font-weight:600; white-space:nowrap; border-radius:999px; padding:2px 9px; background:#eef1f5; }
+  h2.grp { grid-column:1 / -1; margin:18px 0 0; padding-top:14px; border-top:1px solid var(--line); } h2.grp:first-child { border-top:0; padding-top:0; margin-top:0; }
+  .st.review { color:var(--brand); background:var(--brand-l); }
+  .st.applied { color:var(--ok); background:var(--ok-l); } .st.needs_you, .st.needs_answer { color:var(--warn); background:var(--warn-l); } .st.failed { color:var(--bad); background:var(--bad-l); } .st.skipped, .st.dry_run, .st.new { color:var(--mute); }
+  #log { font:12px/1.6 Consolas, "Cascadia Mono", monospace; max-height:420px; overflow:auto; background:#f8fafc; border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  #log .warn { color:var(--warn); } #log .error { color:var(--bad); }
+  .row { display:flex; gap:8px; align-items:center; margin-bottom:8px; flex-wrap:wrap; }
+  .card { border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:10px; }
+  .q { border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:10px; }
+  .q.open { border-color:#e9c36b; border-left:4px solid var(--warn); background:#fffdf7; }
+  .q .text { font-weight:600; margin-bottom:4px; }
+  .saved { color:var(--ok); margin-left:8px; visibility:hidden; font-weight:600; }
+  .tag { font-size:11px; color:var(--ok); border:1px solid #bfe3cf; background:var(--ok-l); border-radius:10px; padding:0 7px; margin-left:6px; }
+  .need { border-color:var(--warn) !important; background:#fffaf0 !important; }
+  .step { border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:12px; background:#fcfdfe; }
+  .step > h2 { margin-top:0; }
+  .sugg { background:var(--brand-l); border:1px solid #cfe0ff; border-radius:8px; padding:7px 11px; margin:6px 0; font-size:13px; }
+  #wErr { color:var(--bad); margin-left:10px; }
+  .banner { background:var(--warn-l); border:1px solid #f0d58a; border-left:4px solid var(--warn); border-radius:10px; padding:11px 14px; margin-bottom:12px; }
+  #who { margin-left:4px !important; }
+  .tile { position:relative; overflow:hidden; } .tile::before { content:""; position:absolute; left:0; top:0; bottom:0; width:4px; background:#cfd6e0; }
+  .tile.k-applied::before, .tile.k-today::before { background:#1aa866; } .tile.k-new::before { background:var(--brand); }
+  .tile.k-needs_answer::before, .tile.k-needs_you::before { background:#e0a020; } .tile.k-failed::before { background:var(--bad); }
+  .tile.zero b { color:#9aa5b5; }
+  .tiles { grid-template-columns:repeat(4, minmax(0, 1fr)); }
+  .panel { border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin:0 0 16px; background:#fff; }
+  .panel > h2 { margin-top:0; }
+  .nrow { display:flex; gap:14px; align-items:center; padding:10px 0; border-top:1px solid var(--line); } .nrow:first-of-type { border-top:0; }
+  .nrow .n { flex:none; min-width:38px; height:30px; border-radius:8px; background:var(--warn-l); color:var(--warn); font-weight:700; display:flex; align-items:center; justify-content:center; }
+  .nrow .t { flex:1; min-width:0; } .nrow .t b { display:block; } .nrow .t span { color:var(--mute); font-size:13px; }
+  .empty { color:var(--mute); text-align:center; padding:26px 10px; }
+  #toast { position:fixed; left:50%; bottom:26px; transform:translateX(-50%) translateY(20px); background:#18202c; color:#fff; padding:10px 18px; border-radius:10px; box-shadow:0 8px 30px rgba(0,0,0,.25); opacity:0; pointer-events:none; transition:opacity .2s, transform .2s; z-index:50; max-width:90vw; }
+  #toast.on { opacity:1; transform:translateX(-50%); }
+  @media (min-width: 1040px) {
+    body { display:grid; grid-template-columns:216px minmax(0, 1fr); grid-template-rows:auto 1fr; min-height:100vh; }
+    header { grid-column:1 / -1; }
+    nav { flex-direction:column; flex-wrap:nowrap; gap:2px; padding:18px 12px; margin:0; max-width:none; align-self:start; position:sticky; top:58px; }
+    nav button { text-align:left; border-radius:8px; padding:9px 14px; width:100%; display:flex; justify-content:space-between; align-items:center; }
+    main { margin:0; padding:18px 28px 48px 8px; max-width:1240px; width:100%; }
+  }
+  @media (max-width: 760px) { .tiles { grid-template-columns:repeat(2, minmax(0, 1fr)); } .nrow { flex-wrap:wrap; } }
+  ::-webkit-scrollbar { width:10px; height:10px; } ::-webkit-scrollbar-thumb { background:#cfd6e0; border-radius:8px; border:2px solid var(--bg); } ::-webkit-scrollbar-thumb:hover { background:#b5bfcc; }
+  @media (max-width: 760px) {
+    header { padding:8px 12px; gap:8px; position:static; } header select { max-width:none; flex:1; } #status { order:9; flex-basis:100%; white-space:normal; border-radius:10px; }
+    nav { padding:10px 12px 0; flex-wrap:nowrap; overflow-x:auto; } nav button { white-space:nowrap; flex:none; }
+    main { padding:10px 10px 40px; } section { padding:14px; border-radius:12px; overflow-x:auto; }
+    .grid { grid-template-columns:1fr; } table { min-width:560px; } input[type=search] { width:100% !important; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>JobBot</h1>
+  <div id="status"><span class="dot" id="dot"></span><span id="statusText">loading…</span></div>
+  <select id="startTarget" title="Where should the bot apply?" style="display:none"><option value="all">Apply everywhere</option></select>
+  <select id="startDays" title="Only jobs that were posted in this time" onchange="saveDays()" style="display:none"></select>
+  <button class="primary" id="startBtn" onclick="startBot()">Start</button>
+  <button class="danger" id="stopBtn" onclick="stopBot()">Stop</button>
+  <span id="who" class="hint" style="margin:0"></span>
+  <button onclick="logout()">Log out</button>
+</header>
+<nav id="nav"></nav>
+<div id="toast" role="status"></div>
+<main>
+  <section id="tab-home">
+    <div id="banners"></div>
+    <div class="tiles" id="tiles"></div>
+    <div id="needs"></div>
+    <div class="row" id="places"></div>
+    <div id="countries"></div>
+    <div id="report"></div>
+    <div id="improveBox"></div>
+    <div id="learnedBox"></div>
+    <h2>Where should the bot apply?</h2>
+    <p class="hint">Start the bot on one place only: it searches and applies there and nowhere else. Its browser window opens that site; if the site needs a login, log in there yourself and the bot goes on. The list next to the Start button at the top does the same.</p>
+    <div class="row" id="targets"></div>
+    <label class="c" style="margin-top:10px"><input type="checkbox" id="tailorBox" onchange="saveTailor()"> <span>Make a CV for each job: my CV with a first page that lists the skills of mine the job asks for (only skills and years from my Skills list). Not ticked = always the same CV.</span></label>
+    <h2>Add job links yourself</h2>
+    <p class="hint">Paste any job links (LinkedIn, Personio, company career pages…), one per line. The bot will try to apply to each.</p>
+    <textarea id="urls" placeholder="https://…"></textarea>
+    <div class="row" style="margin-top:6px"><button onclick="addUrls()">Add links</button><span id="urlsMsg" class="hint"></span></div>
+    <h2>Activity</h2>
+    <div class="row">
+      <select id="logFilter" onchange="showLog()" style="width:auto">
+        <option value="">Everything</option><option value="sent">Applications sent</option>
+        <option value="me">Waiting for me (questions, captcha, stuck)</option><option value="bad">Problems (warnings and errors)</option>
+        <option value="found">Search (what was found)</option>
+      </select>
+      <input type="search" id="logSearch" oninput="showLog()" placeholder="Search the activity…" style="width:240px">
+      <span class="hint" id="logCount"></span>
+    </div>
+    <div id="log"></div>
+  </section>
+
+  <section id="tab-setup">
+    <div class="step">
+      <h2>1. Your CV</h2>
+      <p class="hint">Upload your CV and the bot reads it: your details, skills, years of experience, languages and which jobs to search for. Nothing is saved until you check it below and press Save. Your CV is read on this computer only.</p>
+      <div class="grid">
+        <label class="f">CV (PDF or DOCX)<input type="file" accept=".pdf,.docx,.txt" onchange="uploadCv(this)"><span id="w_cv" class="hint"></span></label>
+        <label class="f">Cover letter (optional)<input type="file" accept=".pdf,.doc,.docx" onchange="upload('cover_letter_path', this)"><span id="w_cl" class="hint"></span></label>
+      </div>
+      <div class="row" style="margin-top:8px"><button onclick="analyze()">Read my CV again</button><span id="w_msg" class="hint"></span></div>
+      <div id="w_notes"></div>
+    </div>
+    <div class="step"><h2>2. About you</h2><p class="hint">Check what was read from your CV and fill in what is missing.</p><div class="grid" id="w_about"></div>
+      <h2>Languages</h2><p class="hint">Level: none, A1, A2, B1, B2, C1, C2 or native.</p><table style="max-width:420px"><tbody id="w_langs"></tbody></table>
+      <button class="small" onclick="wLang()">+ Add language</button></div>
+    <div class="step"><h2>3. Skills and years</h2>
+      <p class="hint">Forms that ask "how many years with X" are answered from this list. Years marked in orange could not be worked out from your CV: enter them yourself or remove the skill. Only enter years that are true: these numbers go into your applications. The bot never guesses a skill that is not here; it asks you.</p>
+      <table style="max-width:560px"><thead><tr><th>Skill</th><th style="width:110px">Years</th><th></th></tr></thead><tbody id="w_skills"></tbody></table>
+      <div class="row" style="margin-top:8px"><button class="small" onclick="wSkill()">+ Add skill</button><button class="small" id="w_fill" onclick="wFill()"></button></div></div>
+    <div class="step"><h2>4. Standard answers</h2><p class="hint">Almost every application form asks these. Answer them once.</p>
+      <div class="grid" id="w_std"></div><div class="grid" id="w_yn" style="margin-top:10px"></div></div>
+    <div class="step"><h2>5. Which jobs</h2>
+      <div class="grid">
+        <label class="f">Job titles / keywords to search (one per line)<textarea id="w_keywords"></textarea></label>
+        <label class="f">Countries / cities to search in (one per line)<textarea id="w_countries" placeholder="Germany"></textarea></label>
+      </div>
+      <label class="c" id="w_exRow"><input type="checkbox" id="w_ex" checked> <span id="w_exText"></span></label></div>
+    <div class="row"><button class="primary" onclick="wSave()">Save</button><span id="wErr"></span></div>
+  </section>
+
+  <section id="tab-questions">
+    <p class="hint">When a form asks something the bot does not know, it stops that application and asks you here. Your answer is saved and reused for every future form with the same question. The job is retried automatically.</p>
+    <p id="learnMsg" style="color:var(--ok)"></p>
+    <div id="questions"></div>
+  </section>
+
+  <section id="tab-jobs">
+    <div class="row">
+      <select id="jobFilter" onchange="jobStatusChanged()" style="width:auto">
+        <option value="">All</option><option value="new">New (queued)</option><option value="applied">Applied</option>
+        <option value="review">Your yes or no (not sure enough)</option><option value="needs_answer">Waiting for your answer</option><option value="needs_you">Needs you</option>
+        <option value="captcha">Needs you: stopped at a captcha</option>
+        <option value="followup">Applied: no answer yet - follow up</option><option value="interview">Applied: interview</option>
+        <option value="rejected">Applied: rejected</option><option value="offer">Applied: offer</option>
+        <option value="dry_run">Dry run (filled, not sent)</option><option value="skipped">Skipped</option><option value="failed">Failed</option>
+      </select>
+      <select id="jobPlace" onchange="loadJobs()" style="width:auto" title="Where the application went"><option value="">All places</option></select>
+      <select id="jobCountry" onchange="loadJobs()" style="width:auto" title="The country the job is in"><option value="">All countries</option></select>
+      <input type="search" id="jobSearch" oninput="jobSearchChanged()" placeholder="Search title, company, site, note…" style="width:260px">
+      <button class="small" onclick="jobClear()">Clear filters</button>
+      <button id="captchaBtn" onclick="openJobs('captcha')" title="Jobs the bot filled and left at a captcha">Captcha jobs</button>
+    </div>
+    <div class="row">
+      <button onclick="requeue('dry_run')">Re-queue dry-run jobs</button>
+      <button onclick="requeue('failed')">Re-queue failed</button>
+      <button onclick="location.href = '/export.csv?' + jobQuery()">Download CSV</button>
+    </div>
+    <div class="row">
+      <span>Applied from</span><input type="date" id="jobFrom" onchange="jobDatesChanged()" style="width:auto">
+      <span>to</span><input type="date" id="jobTo" onchange="jobDatesChanged()" style="width:auto">
+      <button class="small" onclick="jobRange(0, 0)">Today</button><button class="small" onclick="jobRange(1, 1)">Yesterday</button>
+      <button class="small" onclick="jobRange(6, 0)">Last 7 days</button><button class="small" onclick="jobRange(29, 0)">Last 30 days</button>
+      <button class="small" onclick="jobRange()">All dates</button>
+    </div>
+    <p class="hint" id="jobSummary"></p>
+    <table><thead><tr><th>When</th><th>Job</th><th>Where</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody id="jobs"></tbody></table>
+  </section>
+
+  <section id="tab-search">
+    <h2>What to search for</h2>
+    <div class="grid">
+      <label class="f">Keywords / job titles (one per line)<textarea id="s_keywords"></textarea></label>
+      <label class="f">Countries / locations (one per line)<textarea id="s_countries"></textarea></label>
+    </div>
+    <div class="grid" style="margin-top:10px">
+      <label class="f">Only jobs posted within (days)<input type="number" id="s_days" min="1"></label>
+      <label class="f">Skip a job if its title contains (words separated by |)<input type="text" id="s_exclude"></label>
+      <label class="f">Only apply if the title contains (optional, words separated by |)<input type="text" id="s_include"></label>
+    </div>
+    <div class="row" style="margin-top:12px"><button class="primary" onclick="saveSearch()">Save</button><span class="saved" id="sv_search">Saved</span></div>
+  </section>
+
+  <section id="tab-skills">
+    <p class="hint">Years of experience per skill. Forms that ask "how many years with X" are answered from this list. A skill that is not here is never guessed: the bot asks you.</p>
+    <table style="max-width:520px"><thead><tr><th>Skill</th><th style="width:110px">Years</th><th style="width:60px"></th></tr></thead><tbody id="skills"></tbody></table>
+    <div class="row" style="margin-top:10px"><button onclick="addSkill()">+ Add skill</button><button class="primary" onclick="saveSkills()">Save</button><span class="saved" id="sv_skills">Saved</span></div>
+  </section>
+
+  <section id="tab-profile">
+    <h2>Documents</h2>
+    <div class="grid">
+      <label class="f">CV (PDF or DOCX)<input type="file" accept=".pdf,.docx,.txt" onchange="upload('cv_path', this).then(ok => { if (ok) { show('setup'); analyze(); } })"><span id="f_cv_path" class="hint"></span></label>
+      <label class="f">Cover letter (PDF)<input type="file" accept=".pdf,.doc,.docx" onchange="upload('cover_letter_path', this)"><span id="f_cover_letter_path" class="hint"></span></label>
+      <label class="f">Introduction video (optional). Attached where a form has an upload field for a video.<input type="file" accept=".mp4,.mov,.m4v,.webm" onchange="upload('intro_video_path', this)"><span id="f_intro_video_path" class="hint"></span></label>
+    </div>
+    <h2>Which CV for which country</h2>
+    <p class="hint">A country without a file of its own gets your usual CV (above). The countries come from the "Search &amp; countries" tab; you can add another one here.</p>
+    <div id="cvs"></div>
+    <div class="row" style="margin-top:8px"><input id="cvCountry" placeholder="Another country, e.g. Austria" style="max-width:240px"> <input type="file" id="cvOther" accept=".pdf,.docx,.doc" onchange="setCv($('cvCountry').value, this)"> <span id="cvMsg" class="hint"></span></div>
+    <h2>Your details and standard answers</h2>
+    <div class="grid" id="profile"></div>
+    <h2>Languages</h2>
+    <p class="hint">Level: none, A1, A2, B1, B2, C1, C2 or native.</p>
+    <table style="max-width:420px"><tbody id="langs"></tbody></table>
+    <div class="row" style="margin-top:10px"><button onclick="addLang()">+ Add language</button><button class="primary" onclick="saveProfile()">Save</button><span class="saved" id="sv_profile">Saved</span></div>
+  </section>
+
+  <section id="tab-portals">
+    <p class="hint">Where the bot looks for job links besides LinkedIn. Add any job site or web search: put <b>{keyword}</b> and <b>{location}</b> in the search address, and a pattern that job links on that site contain. Sites that need a login or block bots will end up under "Needs you".</p>
+    <div id="portals"></div>
+    <div class="row"><button onclick="addPortal()">+ Add portal</button><button class="primary" onclick="savePortals()">Save</button><span class="saved" id="sv_portals">Saved</span></div>
+  </section>
+
+  <section id="tab-run">
+    <div class="grid" id="run"></div>
+    <div class="row" style="margin-top:12px"><button class="primary" onclick="saveRun()">Save</button><span class="saved" id="sv_run">Saved</span>
+      <button onclick="testMail()" title="Saves the settings, then sends one e-mail to yourself">Send a test e-mail</button><span class="hint" id="mailMsg" style="margin:0"></span></div>
+  </section>
+
+  <section id="tab-view">
+    <p class="hint">This is your bot's browser window. Click and type in it as in a normal window: log in to LinkedIn or a job portal here, and tick a captcha when the bot asks. What you type goes straight to that window; JobBot does not store it.</p>
+    <div class="row"><select id="viewTabs" onchange="viewPick()" style="width:auto;max-width:520px"></select>
+      <input type="text" id="viewText" placeholder="Phone or paste: write here, press Enter to send it to the window" style="max-width:420px" onkeydown="if (event.key === 'Enter') viewSendText()">
+      <span class="hint" id="viewMsg" style="margin:0"></span></div>
+    <div id="viewBox" tabindex="0" style="outline:none;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#111;line-height:0;max-width:1280px">
+      <img id="viewImg" alt="" draggable="false" style="width:100%;display:block;user-select:none"></div>
+  </section>
+
+  <section id="tab-account">
+    <h2>Your account</h2>
+    <div class="grid" style="max-width:640px">
+      <label class="f">E-mail (your login)<input type="text" id="acEmail" disabled></label>
+      <label class="f">Your name<input type="text" id="acName" maxlength="80"></label>
+    </div>
+    <div class="row" style="margin-top:10px"><button onclick="saveName()">Save name</button><span id="acNameMsg" class="hint" style="margin:0"></span></div>
+    <h2>Change password</h2>
+    <p class="hint">After the change you are logged out everywhere else. This is the JobBot password, not the one of LinkedIn.</p>
+    <div class="grid" style="max-width:640px">
+      <label class="f">Current password<input type="password" id="acCur" autocomplete="current-password"></label>
+      <label class="f">New password (at least 8 characters)<input type="password" id="acNew" autocomplete="new-password"></label>
+      <label class="f">New password again<input type="password" id="acNew2" autocomplete="new-password"></label>
+    </div>
+    <div class="row" style="margin-top:10px"><button class="primary" onclick="changePassword()">Change password</button><span id="acMsg" class="hint" style="margin:0"></span></div>
+  </section>
+
+  <section id="tab-users">
+    <h2>Accounts</h2>
+    <p class="hint">Everybody who can log in here. You never see a password: "password link" makes a link with which that person sets a new one.</p>
+    <div id="userLink"></div>
+    <div style="overflow-x:auto"><table><thead><tr><th>Account</th><th>Role</th><th>Made</th><th>Last login</th><th>Applications</th><th>Bot</th><th></th></tr></thead><tbody id="users"></tbody></table></div>
+    <h2>Add an account</h2>
+    <div class="row"><input type="text" id="nuEmail" placeholder="E-mail" style="max-width:260px"><input type="text" id="nuName" placeholder="Name" style="max-width:220px">
+      <button class="primary" onclick="addUser()">Add account</button><span id="nuMsg" class="hint" style="margin:0"></span></div>
+    <h2>This JobBot</h2>
+    <p class="hint" id="svBots"></p>
+    <label class="c" style="padding-top:0"><input type="checkbox" id="svSignup"> <span>Anybody who opens the login page may create an account (off = only accounts you add here)</span></label>
+    <label class="c" style="padding-top:8px"><input type="checkbox" id="svView"> <span>Show each bot's browser window inside the site, on a "Browser" tab (needed on a server, where nobody sits in front of the window). A bot that is running picks this up at its next Start.</span></label>
+    <div class="grid" style="margin-top:10px">
+      <label class="f">Address of this site, used in password links (empty = the address you are using now)<input type="text" id="svUrl" placeholder="https://jobs.example.com"></label>
+      <label class="f">Mail server for password links (e.g. smtp.gmail.com)<input type="text" id="svHost"></label>
+      <label class="f">Mail port (587, or 465)<input type="number" id="svPort"></label>
+      <label class="f">Mail account (the sender address)<input type="text" id="svUser" autocomplete="off"></label>
+      <label class="f">Mail password (an app password; empty = keep the saved one)<input type="password" id="svPass" autocomplete="new-password"></label>
+    </div>
+    <div class="row" style="margin-top:10px"><button class="primary" onclick="saveServer(false)">Save</button><button onclick="saveServer(true)">Save and send me a test e-mail</button><span id="svMsg" class="hint" style="margin:0"></span></div>
+  </section>
+</main>
+
+<script>
+let SETUP_DONE = true;
+const ALL_TABS = [["home","Dashboard"],["questions","Questions"],["jobs","Jobs"],["search","Search & countries"],["skills","Skills"],["profile","Profile & answers"],["portals","Job portals"],["run","Settings"],["setup","Learn from CV"]];
+const RUN_LABELS = { dry_run:"Dry run: fill forms but do NOT submit", linkedin_enabled:"Use LinkedIn (Easy Apply)", linkedin_external:"LinkedIn jobs without Easy Apply: apply on the company's own site", linkedin_daily_limit:"LinkedIn applications per day (Easy Apply + company site)",
+  external_daily_limit:"Other-site applications per day", delay_min_sec:"Pause between applications: min seconds", delay_max_sec:"Pause between applications: max seconds",
+  captcha_wait_minutes:"Minutes to wait for you to solve a captcha", stuck_keep_tab:"When the bot is stuck on a job: leave that page open in a tab for you and go on with the next job",
+  stuck_tabs_max:"How many of those tabs may stay open (oldest is closed first)", translate_questions:"Questions tab: show an English translation (sends the question text to an online translator)",discover_every_minutes:"Search for new jobs every (minutes)",
+  search_pause_min_sec:"Pause between two LinkedIn searches: min seconds",
+  search_pause_max_sec:"Pause between two LinkedIn searches: max seconds",
+  code_wait_minutes:"A site e-mails me a security code: minutes the bot waits for me to type it on the Dashboard",
+  skip_optional:"Optional questions: leave them empty instead of asking me (off = ask them too)",
+  reuse_similar_answers:"A question that says the same as one you already answered, only in other words: use your earlier answer (off = ask again)",
+  skip_old_jobs:"LinkedIn: skip a job when its own page says it is older than the time chosen next to Start (off = apply to every job the search found)",
+  reopen_browser:"When the bot's browser window gets closed while it works: open it again and go on (off = the bot stops)",
+  dashboard_in_bot_window:"One window for everything: also open this dashboard as a tab in the bot's browser window (off = the bot's window is separate, as before)",
+  min_match_percent:"Match: skip a job when fewer than this % of the skills it names are in your Skills list (0 = off; links you add yourself are never skipped)",
+  blocked_companies:"Companies NOT to apply to (separate with commas or lines)",
+  work_hours:"Working hours of the bot, e.g. 9-18 or 22-6 (empty = always)",
+  tailor_cover:"Make a cover letter for each job from my text below (off = my usual cover letter file)",
+  cover_template:"My cover letter text. {company}, {position}, {name} and {date} are filled in for each job - nothing else is written",
+  followup_days:"Follow-up: list an application when no answer came after this many days",
+  notify_email:"E-mail me when the bot needs me (questions, captcha, stuck) and a summary once a day",
+  smtp_host:"E-mail: mail server of my account (e.g. smtp.gmail.com)", smtp_port:"E-mail: port (587, or 465)", smtp_user:"E-mail: my address (login of the mail server)",
+  watchdog_minutes:"Watchdog: when the bot did nothing for this many minutes, its browser is closed and opened again (0 = never)",
+  own_model:"Own model: the bot trains a small model of its own on every result, all the time. It takes the jobs most likely to go through first (none is left out) and tries the likeliest Apply button first",
+  self_learn:"Learn by itself: when no Apply button is found, the bot tries the other buttons that look like one and remembers, per site, the one that opened the form",
+  learn_from_me:"Learn from me: in a tab left open for you the bot notes the button you press and the answers you type (never passwords or codes) and does it itself next time",
+  page_retries:"Tries per job: how often the bot tries one job (page does not load, CV not taken, browser closed) before it moves on to the next (1-5)",
+  need_panel:"Dashboard: show \"Why jobs need you\", reason by reason, with Try again",
+  show_report:"Dashboard: show \"What works\" (answers by place and by country)",
+  mail_button:"Jobs: a \"Write e-mail\" button for companies that only take e-mail applications",
+  one_per_company:"One application per job: the same title at the same company (other city, posted twice) is applied to once",
+  review_below_percent:"My yes or no: a job that matches under this % is not applied to but put on a list for me to decide (0 = off)",
+  skip_no_sponsorship:"Leave out jobs whose text says: no visa sponsorship / an existing work permit is required",
+  skip_if_text:"Leave out jobs whose text contains one of these words or phrases (commas or lines)",
+  min_salary_year:"Salary: leave out a job that names a yearly salary whose top is under this amount, in the job's own currency (0 = off)",
+  ai_drafts:"AI drafts: a \"Draft with AI\" button on the Questions tab. Your profile, skills and CV text are sent to Anthropic's Claude with your own API key; you read and save every draft yourself",
+  ai_api_key:"AI drafts: my Anthropic API key (it is billed to that key)", ai_model:"AI drafts: model",
+  read_mail:"Read my mailbox for answers to my applications (rejection, invitation) and for security codes. Read-only: nothing is marked, moved or deleted",
+  imap_host:"Mailbox: IMAP server (e.g. imap.gmail.com)", imap_port:"Mailbox: port (993)", imap_user:"Mailbox: my address", imap_password:"Mailbox: app password",
+  smtp_password:"E-mail: app password of that account", notify_to:"E-mail: send to (empty = my address above)", notify_summary_hour:"E-mail: hour of the daily summary (0-23, -1 = none)",
+  auto_resume:"After the dashboard is restarted: start the bot again by itself if it was running",
+  tailor_cv:"Make a CV for each job: your CV with a first page listing the skills of yours that the job asks for (only skills and years from your Skills list). Off = always the same CV",
+  browser_channel:"Browser (chrome / msedge / chromium)", headless:"Hide the browser window (not recommended)" };
+const PROFILE_LABELS = { current_employer: "Current / most recent employer (written where a form asks for it)", intro_video_link: "Link to your introduction video (YouTube, Drive ...). Written where a form asks for a video link" };
+let S = {}, cur = "home";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+const api = (u, body) => fetch(u, body === undefined ? {} : { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(body) })
+  .then(r => { if (r.status === 401) { location.href = "/login"; throw new Error("login"); } return r.json(); });
+async function logout() { await api("/api/logout", {}); location.href = "/login"; }
+// the Dashboard is refreshed every few seconds: a part is only rebuilt when its content really changed,
+// so a button you are pressing at that moment is still the same button when you let go
+const setHTML = (el, html) => { if (el._html !== html) { el._html = html; el.innerHTML = html; } };
+const flash = id => { const e = $(id); e.style.visibility = "visible"; setTimeout(() => e.style.visibility = "hidden", 1800); };
+const nice = k => k.replace(/_/g, " ").replace(/^\w/, c => c.toUpperCase());
+
+function nav() {
+  const TABS = (SETUP_DONE ? ALL_TABS : [["setup","Set up your account"]]).concat(REMOTE_VIEW ? [["view","Browser"]] : [], [["account","Account"]], IS_ADMIN ? [["users","Users"]] : []);
+  $("nav").innerHTML = TABS.map(([k, t]) => `<button class="${k === cur ? "active" : ""}" onclick="show('${k}')">${t}${k === "questions" ? '<span id="qBadge"></span>' : ""}</button>`).join("");
+}
+let IS_ADMIN = false, REMOTE_VIEW = false, viewQ = [], viewBusy = false, viewLast = 0;
+// ---- the bot's browser window, shown as a picture; clicks and keys on it are passed on ----
+const viewAt = e => { const r = $("viewImg").getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) }; };
+const viewMods = e => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
+async function viewFlush() { if (viewBusy || !viewQ.length) return; viewBusy = true; const events = viewQ; viewQ = [];
+  try { await api("/api/view/input", { events }); } catch (e) {} viewBusy = false; if (viewQ.length) viewFlush(); }
+function viewPush(e) { viewQ.push(e); viewFlush(); }
+async function viewPick() { await api("/api/view/input", { pick: +$("viewTabs").value, events: [] }); }
+function viewSendText() { const t = $("viewText").value; if (t) viewPush({ t:"text", text:t }); $("viewText").value = ""; }
+function viewSetup() { const box = $("viewBox"); if (box._on) return; box._on = true;
+  box.addEventListener("mousedown", e => { e.preventDefault(); box.focus(); viewPush({ t:"down", b:e.button, ...viewAt(e) }); });
+  box.addEventListener("mouseup", e => { e.preventDefault(); viewPush({ t:"up", b:e.button, ...viewAt(e) }); });
+  box.addEventListener("mousemove", e => { if (Date.now() - viewLast > 120) { viewLast = Date.now(); viewPush({ t:"move", ...viewAt(e) }); } });
+  box.addEventListener("contextmenu", e => e.preventDefault());
+  box.addEventListener("wheel", e => { e.preventDefault(); viewPush({ t:"wheel", dy:e.deltaY, ...viewAt(e) }); }, { passive:false });
+  box.addEventListener("keydown", e => { if (e.key.length === 1 || ["Enter","Backspace","Tab","Escape","Delete","ArrowLeft","ArrowUp","ArrowRight","ArrowDown","Home","End","PageUp","PageDown"].includes(e.key)) {
+    e.preventDefault(); viewPush({ t:"key", key:e.key, mods:viewMods(e) }); } });
+  box.addEventListener("paste", e => { e.preventDefault(); const t = (e.clipboardData || window.clipboardData).getData("text"); if (t) viewPush({ t:"text", text:t }); }); }
+async function viewLoop() { if (cur !== "view") return; viewSetup();
+  try { const r = await fetch("/api/view/frame", { cache:"no-store" });
+    if (r.status === 200) { const u = URL.createObjectURL(await r.blob()), img = $("viewImg"), old = img.src; img.onload = () => old.startsWith("blob:") && URL.revokeObjectURL(old); img.src = u; $("viewMsg").textContent = ""; }
+    else if (r.status === 204) { const why = r.headers.get("X-View"); $("viewMsg").textContent = why === "off" ? "Your bot is not running. Press Start: its window shows here." : why === "starting" ? "Opening the window…" : "The window cannot be shown: " + why; }
+    else if (r.status === 401) { location.href = "/login"; return; }
+    if (Date.now() - (viewLoop.tabsAt || 0) > 2000) { viewLoop.tabsAt = Date.now(); const t = await api("/api/view/tabs");
+      const html = t.tabs.map(x => `<option value="${x.i}">${esc(x.title)}</option>`).join(""), sel = $("viewTabs");
+      if (sel._html !== html) { sel._html = html; sel.innerHTML = html; } if (document.activeElement !== sel && t.tabs.length) sel.value = t.pick === null ? t.tabs.length - 1 : t.pick; }
+  } catch (e) {}
+  setTimeout(viewLoop, 300); }
+const whenLong = t => t ? new Date(t * 1000).toLocaleString([], { year:"numeric", month:"short", day:"numeric", hour:"2-digit", minute:"2-digit" }) : "never";
+const say = (id, text, bad) => { $(id).textContent = text; $(id).style.color = bad ? "var(--bad)" : "var(--ok)"; };
+async function saveName() { const r = await api("/api/account", { name: $("acName").value }); say("acNameMsg", r.ok ? "Saved" : r.error || "Could not save", !r.ok); }
+async function changePassword() {
+  if ($("acNew").value !== $("acNew2").value) return say("acMsg", "The two new passwords are not the same.", true);
+  const r = await api("/api/password", { current: $("acCur").value, password: $("acNew").value });
+  say("acMsg", r.ok ? "Password changed." : r.error || "Could not change it", !r.ok);
+  if (r.ok) ["acCur", "acNew", "acNew2"].forEach(i => $(i).value = ""); }
+async function loadUsers() { const r = await api("/api/admin/users"); if (!r.ok) return;
+  $("users").innerHTML = r.users.map(u => { const me = u.id === r.me, b = (act, text, cls) => `<button class="small ${cls || ""}" onclick="userAct(${u.id}, '${act}', this)" data-email="${esc(u.email)}">${text}</button>`;
+    return `<tr><td><b>${esc(u.name || "")}</b>${me ? ' <span class="tag">you</span>' : ""}<br><span class="hint">${esc(u.email)}</span></td>
+      <td>${u.role === "admin" ? "Admin" : "User"}${u.disabled ? '<br><span class="st failed">switched off</span>' : ""}</td><td>${whenLong(u.created)}</td><td>${whenLong(u.last_login)}</td>
+      <td>${u.applied} sent<br><span class="hint">${u.jobs} jobs</span></td><td>${u.running ? '<span class="st applied">running</span>' : '<span class="hint">stopped</span>'}</td>
+      <td style="white-space:nowrap">${b("reset", "password link")} ${b("logout", "log out everywhere")} ${me ? "" : (u.disabled ? b("enable", "switch on") : b("disable", "switch off")) + " " + (u.role === "admin" ? b("make_user", "make user") : b("make_admin", "make admin")) + " " + b("delete", "delete", "danger")}</td></tr>`; }).join("");
+  const s = r.server; $("svSignup").checked = !!s.signup_open; $("svView").checked = !!s.remote_view; $("svBots").textContent = `Bots running now: ${r.bots} of at most ${r.max_bots} at the same time.`; $("svUrl").value = s.site_url || ""; $("svHost").value = s.smtp_host || ""; $("svPort").value = s.smtp_port || 587; $("svUser").value = s.smtp_user || "";
+  $("svPass").placeholder = r.has_mail_password ? "(saved)" : ""; }
+function showLink(r, who) { $("userLink").innerHTML = `<div class="banner">Password link for <b>${esc(who)}</b>${r.mailed ? " (also e-mailed to them)" : ""}. Give it only to that person; it works once:<br>
+  <input type="text" readonly value="${esc(r.link)}" onclick="this.select()" style="margin-top:6px"></div>`; }
+async function userAct(id, action, btn) { const email = btn.dataset.email, body = { action };
+  if (action === "delete") { const typed = prompt(`Delete ${email} with ALL its data (jobs, answers, CV)? This cannot be undone.\n\nType the e-mail address to confirm:`); if (typed === null) return; body.confirm = typed.trim(); }
+  if (action === "disable" && !confirm(`Switch off ${email}? They cannot log in and their bot is stopped.`)) return;
+  const r = await api("/api/admin/users/" + id, body);
+  if (!r.ok) return alert(r.error || "Could not do that.");
+  if (r.link) showLink(r, email); loadUsers(); }
+async function addUser() { const r = await api("/api/admin/users", { email: $("nuEmail").value, name: $("nuName").value });
+  say("nuMsg", r.ok ? "Account made." : r.error || "Could not add", !r.ok);
+  if (r.ok) { showLink(r, $("nuEmail").value); $("nuEmail").value = $("nuName").value = ""; loadUsers(); } }
+async function saveServer(test) { say("svMsg", test ? "Sending…" : "", false);
+  const r = await api("/api/admin/server", { signup_open: $("svSignup").checked, remote_view: $("svView").checked, site_url: $("svUrl").value, smtp_host: $("svHost").value, smtp_port: $("svPort").value, smtp_user: $("svUser").value, smtp_password: $("svPass").value, test });
+  say("svMsg", r.ok ? (test ? "Saved. Test e-mail sent to your address." : "Saved") : r.error || "Could not save", !r.ok); if (r.ok) { $("svPass").value = ""; loadUsers(); } }
+function show(k) { if (!SETUP_DONE && k !== "account" && k !== "users" && k !== "view") k = "setup"; cur = k; if (k === "users") loadUsers(); if (k === "view") setTimeout(viewLoop, 0); nav(); if (k === "setup" && S.profile && !$("w_about").innerHTML) renderWizard(); document.querySelectorAll("section").forEach(s => s.classList.toggle("active", s.id === "tab-" + k));
+  if (k === "jobs") loadJobs(); if (k === "questions") loadQuestions(); refresh(); }
+
+function field(obj, k, labels) {
+  const v = obj[k], label = (labels && labels[k]) || nice(k);
+  if (typeof v === "boolean") return `<label class="c"><input type="checkbox" data-k="${k}" ${v ? "checked" : ""}> ${esc(label)}</label>`;
+  if (k === "cover_template" || k === "blocked_companies" || k === "skip_if_text") return `<label class="f" style="grid-column:1/-1">${esc(label)}<textarea data-k="${k}" rows="${k === "cover_template" ? 9 : 2}">${esc(v)}</textarea></label>`;
+  return `<label class="f">${esc(label)}<input type="${typeof v === "number" ? "number" : /password|api_key/.test(k) ? "password" : "text"}" data-k="${k}" value="${esc(v)}" ${/password|api_key/.test(k) ? 'autocomplete="new-password"' : ""}></label>`;
+}
+function collect(boxId, orig) {
+  const out = { ...orig };
+  $(boxId).querySelectorAll("[data-k]").forEach(i => { const k = i.dataset.k;
+    out[k] = i.type === "checkbox" ? i.checked : i.type === "number" ? Number(i.value) : i.value; });
+  return out;
+}
+
+async function loadSettings() {
+  S = await api("/api/settings");
+  const p = S.profile;
+  $("profile").innerHTML = Object.keys(p).filter(k => !["languages","cv_path","cover_letter_path","intro_video_path"].includes(k)).map(k => field(p, k, PROFILE_LABELS)).join("");
+  const fn = x => (x || "none").replace("files/", "");
+  $("f_cv_path").textContent = fn(p.cv_path); $("f_cover_letter_path").textContent = fn(p.cover_letter_path); $("f_intro_video_path").textContent = fn(p.intro_video_path); $("w_cv").textContent = fn(p.cv_path); $("w_cl").textContent = fn(p.cover_letter_path);
+  $("langs").innerHTML = ""; Object.entries(p.languages || {}).forEach(([n, l]) => addLang(n, l));
+  loadCvs();
+  $("skills").innerHTML = ""; Object.entries(S.skills).forEach(([n, y]) => addSkill(n, y));
+  $("s_keywords").value = S.search.keywords.join("\n"); $("s_countries").value = S.search.countries.join("\n");
+  $("s_days").value = S.search.posted_within_days; $("s_exclude").value = S.search.exclude_title; $("s_include").value = S.search.include_title;
+  // the settings in groups, so each one is found where you look for it; a setting no group names goes under "Other"
+  const GROUPS = [["Applying", ["dry_run","linkedin_enabled","linkedin_external","linkedin_daily_limit","external_daily_limit","delay_min_sec","delay_max_sec","work_hours","skip_optional","reuse_similar_answers","translate_questions"]],
+    ["Which jobs to apply to", ["one_per_company","min_match_percent","review_below_percent","skip_no_sponsorship","min_salary_year","skip_old_jobs","blocked_companies","skip_if_text"]],
+    ["CV and cover letter", ["tailor_cv","tailor_cover","cover_template"]],
+    ["Search", ["discover_every_minutes","search_pause_min_sec","search_pause_max_sec"]],
+    ["When the bot is stuck", ["captcha_wait_minutes","code_wait_minutes","stuck_keep_tab","stuck_tabs_max","reopen_browser","watchdog_minutes","page_retries","own_model","self_learn","learn_from_me","auto_resume"]],
+    ["Browser window", ["browser_channel","headless","dashboard_in_bot_window"]],
+    ["Dashboard", ["need_panel","show_report","mail_button","followup_days"]],
+    ["AI drafts (your own Anthropic API key)", ["ai_drafts","ai_api_key","ai_model"]],
+    ["Read my mailbox (answers and security codes)", ["read_mail","imap_host","imap_port","imap_user","imap_password"]],
+    ["E-mail me (notifications)", ["notify_email","smtp_host","smtp_port","smtp_user","smtp_password","notify_to","notify_summary_hour"]]];
+  const LATE = ["min_match_percent","blocked_companies","work_hours","followup_days","tailor_cover","cover_template","notify_email","smtp_host","smtp_port","smtp_user","smtp_password","notify_to","notify_summary_hour","one_per_company","review_below_percent","skip_no_sponsorship","skip_if_text","min_salary_year","ai_drafts","ai_api_key","ai_model","read_mail","imap_host","imap_port","imap_user","imap_password"];
+  const grouped = new Set(GROUPS.flatMap(g => g[1])), rest = Object.keys(S.run).filter(k => !grouped.has(k));
+  $("run").innerHTML = GROUPS.concat(rest.length ? [["Other", rest]] : []).map(([name, keys]) => { const have = keys.filter(k => k in S.run);
+    return have.length ? `<h2 class="grp">${esc(name)}</h2>` + have.map(k => field(S.run, k, RUN_LABELS)).join("") : ""; }).join("");
+  $("portals").innerHTML = ""; S.portals.forEach(addPortal);
+}
+function addLang(n = "", l = "") { const tr = document.createElement("tr");
+  tr.innerHTML = `<td><input type="text" placeholder="language" value="${esc(n)}"></td><td><input type="text" placeholder="level" value="${esc(l)}"></td><td><button class="small" onclick="this.closest('tr').remove()">remove</button></td>`; $("langs").appendChild(tr); }
+function addSkill(n = "", y = "") { const tr = document.createElement("tr");
+  tr.innerHTML = `<td><input type="text" placeholder="e.g. Docker" value="${esc(n)}"></td><td><input type="number" min="0" step="0.5" value="${esc(y)}"></td><td><button class="small" onclick="this.closest('tr').remove()">remove</button></td>`; $("skills").appendChild(tr); }
+function addPortal(p) { p = p && p.name !== undefined ? p : { name:"", enabled:true, search_url:"", link_regex:"", max_links:15, login_url:"" };
+  const d = document.createElement("div"); d.className = "card";
+  d.innerHTML = `<div class="row"><label><input type="checkbox" data-p="enabled" ${p.enabled ? "checked" : ""}> on</label>
+    <input type="text" data-p="name" placeholder="Name" value="${esc(p.name)}" style="flex:1;min-width:200px">
+    <button class="small danger" onclick="this.closest('.card').remove()">remove</button></div>
+    <div class="grid"><label class="f" style="grid-column:1/-1">Search address (use {keyword} and {location})<input type="text" data-p="search_url" value="${esc(p.search_url)}"></label>
+    <label class="f">Job links contain (pattern)<input type="text" data-p="link_regex" value="${esc(p.link_regex)}"></label>
+    <label class="f">Max links per search<input type="number" data-p="max_links" value="${esc(p.max_links)}"></label>
+    <label class="f" style="grid-column:1/-1">Login page (optional). When you start the bot on this portal only, it opens this page first and waits until you have logged in.<input type="text" data-p="login_url" value="${esc(p.login_url || "")}"></label></div>`;
+  $("portals").appendChild(d); }
+
+async function save(key, value, flag) { const r = await api("/api/settings", { [key]: value });
+  if (r.ok) { S[key] = r[key] || value; flash(flag); if (r.learned) alert(r.learned + " open question(s) could now be answered from your settings. Those jobs are back in the queue."); } else alert(r.error || "Could not save"); }
+function saveProfile() { const p = collect("profile", S.profile); p.languages = {};
+  $("langs").querySelectorAll("tr").forEach(tr => { const [n, l] = tr.querySelectorAll("input"); if (n.value.trim()) p.languages[n.value.trim().toLowerCase()] = l.value.trim(); });
+  save("profile", p, "sv_profile"); }
+function saveSkills() { const s = {}; $("skills").querySelectorAll("tr").forEach(tr => { const [n, y] = tr.querySelectorAll("input"); if (n.value.trim()) s[n.value.trim()] = Number(y.value || 0); }); save("skills", s, "sv_skills"); }
+function saveSearch() { const lines = id => $(id).value.split("\n").map(s => s.trim()).filter(Boolean);
+  save("search", { ...S.search, keywords: lines("s_keywords"), countries: lines("s_countries"), posted_within_days: Number($("s_days").value || 7),
+    exclude_title: $("s_exclude").value.trim(), include_title: $("s_include").value.trim() }, "sv_search"); }
+function saveRun() { return save("run", collect("run", S.run), "sv_run"); }
+async function testMail() { $("mailMsg").textContent = "Sending…"; await saveRun(); const r = await api("/api/notify/test", {});
+  $("mailMsg").textContent = r.ok ? "Sent - look into your inbox (and the spam folder)." : "Not sent: " + (r.error || "unknown error"); }
+async function setOutcome(id, outcome) { await api(`/api/jobs/${id}/outcome`, { outcome }); refresh(); if ($("jobFilter").value !== "applied" && $("jobFilter").value) loadJobs(); }
+function savePortals() { const list = [...$("portals").querySelectorAll(".card")].map(c => { const o = {};
+  c.querySelectorAll("[data-p]").forEach(i => o[i.dataset.p] = i.type === "checkbox" ? i.checked : i.type === "number" ? Number(i.value) : i.value.trim()); return o; }).filter(o => o.search_url);
+  save("portals", list, "sv_portals"); }
+function showCvs(r) { if (!r || !r.cvs) return;
+  $("cvs").innerHTML = r.cvs.map((c, i) => `<div class="row" style="margin:6px 0;align-items:center;gap:10px"><b style="min-width:150px">${esc(c.country)}</b>
+    <span style="min-width:230px">${c.file ? esc(c.file) : '<span class="hint">usual CV' + (r.usual ? " (" + esc(r.usual) + ")" : "") + "</span>"}</span>
+    <input type="file" accept=".pdf,.docx,.doc" data-c="${esc(c.country)}" onchange="setCv(this.dataset.c, this)">
+    ${c.file ? `<button class="ghost" data-c="${esc(c.country)}" onclick="setCv(this.dataset.c, null)">Use the usual CV</button>` : ""}</div>`).join("") || '<p class="hint">No country yet.</p>'; }
+async function loadCvs() { try { showCvs(await api("/api/cvs")); } catch (e) {} }
+async function setCv(country, input) { const fd = new FormData(); fd.append("country", (country || "").trim());
+  if (input) { if (!input.files.length) return; fd.append("file", input.files[0]); }
+  const r = await fetch("/api/cvs", { method:"POST", body:fd }).then(r => r.json()).catch(() => ({ ok:false, error:"Could not save." }));
+  $("cvMsg").textContent = r.ok ? "Saved" : (r.error || "Could not save.");
+  if (input) input.value = ""; if (r.ok) { $("cvCountry").value = ""; const u = await api("/api/cvs"); showCvs(u); } }
+async function upload(which, input) { if (!input.files.length) return false; const fd = new FormData(); fd.append("file", input.files[0]);
+  const r = await fetch("/api/upload/" + which, { method:"POST", body:fd }).then(r => r.json());
+  if (!r.ok) { alert(r.error || "Upload failed"); return false; }
+  S.profile[which] = r.path; const name = r.path.replace("files/", ""); $("f_" + which).textContent = name; const w = { cv_path: "w_cv", cover_letter_path: "w_cl" }[which]; if (w) $(w).textContent = name; return true; }
+
+// target: "all" (everything switched on), "linkedin", or "portal:<name>" = that one place only
+// Next to Start: where to apply (everywhere, LinkedIn only, one portal only) and how old the jobs may be.
+// Start begins on what is chosen there; a place button on the Dashboard begins on that place.
+// How far back the jobs may be posted, in hours. "Custom time…" asks for any other time ("2 hours", "5 days").
+const AGE_CHOICES = [2, 6, 12, 24, 48, 72, 168, 336, 720];
+const ageLabel = h => h >= 48 && h % 24 === 0 ? (h / 24) + " days" : h + (h === 1 ? " hour" : " hours");
+const savedHours = () => { const s = S.search || {}, h = Math.trunc(Number(s.posted_within_hours) || 0);
+  return h >= 1 ? Math.min(8760, h) : 24 * Math.min(365, Math.max(1, Math.trunc(Number(s.posted_within_days) || 7))); };
+// "2 hours", "5h", "3 days", "2d", "1 week" - also "2 ghante", "3 din"
+function parseAge(t) { const m = /^\s*(\d+(?:[.,]\d+)?)\s*([a-zäöü]*)\.?\s*$/i.exec(t || ""); if (!m) return 0;
+  const n = parseFloat(m[1].replace(",", ".")), u = m[2].toLowerCase();
+  const per = /^(h|hr|hrs|hours?|std|stunden?|ghant\w*|gnt\w*|ghnt\w*)$/.test(u) ? 1 : /^(|d|days?|tage?|din|dino\w*)$/.test(u) ? 24 : /^(w|wk|weeks?|wochen?|haft\w*)$/.test(u) ? 168 : 0;
+  return per && n > 0 ? Math.min(8760, Math.max(1, Math.round(n * per))) : 0; }
+// a portal that was renamed on the Job portals tab is still the same portal: same search address and link pattern
+function renamedTo(before, after, old) { const same = p => (p.search_url || "") + "\n" + (p.link_regex || ""), o = before.find(p => p.name === old);
+  if (!o || before.filter(p => same(p) === same(o)).length !== 1) return "";
+  const fits = after.filter(p => p.name && same(p) === same(o) && !before.some(b => b.name === p.name)); return fits.length === 1 ? fits[0].name : ""; }
+let LAST_STATE = null;
+function startLists(st) { const sel = $("startTarget"), ds = $("startDays"); LAST_STATE = st;
+  const list = [["all", "Apply everywhere"], ["linkedin", "LinkedIn only"]].concat((S.portals || []).filter(p => p.name).map(p => ["portal:" + p.name, p.name + " only"]));
+  let html = list.map(([t, label]) => `<option value="${esc(t)}">${esc(label)}</option>`).join("");
+  if (sel._html !== html) { let had = sel.value; const before = sel._portals || [];
+    if (had.startsWith("portal:") && !list.some(l => l[0] === had)) { const now = renamedTo(before, S.portals || [], had.slice(7)); if (now) had = "portal:" + now; }
+    // the chosen place is gone: do not quietly apply everywhere instead - you choose again
+    if (sel._html && !list.some(l => l[0] === had)) html = `<option value="">Choose where to apply…</option>` + html;
+    sel._html = html; sel.innerHTML = html; sel.value = list.some(l => l[0] === had) ? had : sel._html.startsWith('<option value=""') ? "" : "all";
+    sel._portals = (S.portals || []).map(p => ({ ...p })); }
+  if (st.running && sel.value !== st.target && list.some(l => l[0] === st.target)) sel.value = st.target;   // while it runs: where it runs
+  sel.disabled = st.running || st.busy_other;
+  const hours = savedHours(), choices = AGE_CHOICES.includes(hours) ? AGE_CHOICES : AGE_CHOICES.concat([hours]).sort((a, b) => a - b);
+  html = choices.map(h => `<option value="${h}">Jobs of the last ${ageLabel(h)}</option>`).join("") + `<option value="custom">Custom time…</option>`;
+  if (ds._html !== html) { ds._html = html; ds.innerHTML = html; ds.value = String(hours); }
+  else if (document.activeElement !== ds && ds.value !== String(hours)) ds.value = String(hours);
+  sel.style.display = ds.style.display = SETUP_DONE && S.search ? "" : "none"; }
+// These two save ONE setting. Only that one is sent - the server keeps all the others as they are stored,
+// so a page that was open for a long time cannot put back old settings (dry run among them).
+async function saveDays() { if (!S.search) return; const ds = $("startDays"); let hours = Number(ds.value);
+  if (ds.value === "custom") { const t = prompt("How far back may the jobs be posted?\nWrite a number and hours or days - for example:  2 hours   or   5 days", ageLabel(savedHours()));
+    hours = parseAge(t); if (!hours && t !== null) alert("Not understood. Write a number and hours or days, for example: 2 hours, or 5 days."); }
+  if (!hours || hours === savedHours()) { ds.value = String(savedHours()); return; }
+  const part = { posted_within_hours: hours, posted_within_days: Math.ceil(hours / 24) }, r = await api("/api/settings", { search: part });
+  if (r.ok) { S.search = r.search || { ...S.search, ...part }; $("s_days").value = S.search.posted_within_days; } else alert(r.error || "Could not save");
+  ds.blur(); if (LAST_STATE) startLists(LAST_STATE); ds.value = String(savedHours()); }
+async function saveTailor() { if (!S.run) { $("tailorBox").checked = !$("tailorBox").checked; return; }
+  const r = await api("/api/settings", { run: { tailor_cv: $("tailorBox").checked } });
+  if (r.ok) { S.run = r.run || { ...S.run, tailor_cv: $("tailorBox").checked }; const box = document.querySelector('#run [data-k="tailor_cv"]'); if (box) box.checked = !!S.run.tailor_cv; }
+  else { alert(r.error || "Could not save"); $("tailorBox").checked = !!S.run.tailor_cv; } }
+async function startBot(target) { target = target || $("startTarget").value; if ($("startDays").value === "custom") $("startDays").value = String(savedHours());
+  if (!target) { alert("Choose where the bot should apply first - the place you had chosen is no longer in the list."); return; }
+  await saveDays();
+  const r = await api("/api/start", { target }); if (!r.ok && r.error) alert(r.error); refresh(); }
+async function sendCode() { const r = await fetch("/api/code", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ code: $("codeBox").value }) }).then(r => r.json()).catch(() => ({ ok:false, error:"Could not send." }));
+  if (r.ok) refresh(); else $("codeMsg").textContent = r.error || "Could not send."; }
+async function loggedIn() { await api("/api/continue", {}); refresh(); }
+const targetName = t => t === "all" ? "everything" : t === "linkedin" ? "LinkedIn" : t.replace(/^portal:/, "");
+function renderTargets(st) {
+  const list = [["all", "Everything"], ["linkedin", "LinkedIn"]].concat((S.portals || []).filter(p => p.name).map(p => ["portal:" + p.name, p.name]));
+  setHTML($("targets"), list.map(([t, label]) => `<button data-target="${esc(t)}" class="${st.running && st.target === t ? "primary" : ""}" ${st.running || st.busy_other ? "disabled" : ""} onclick="startBot(this.dataset.target)">${esc(label)}</button>`).join("")
+    + (st.running ? `<span class="hint" style="margin:0">Running on: ${esc(targetName(st.target))}. Press Stop at the top to choose another.</span>` : "")); }
+async function stopBot() { await api("/api/stop", {}); refresh(); }
+async function addUrls() { const r = await api("/api/jobs/add", { urls: $("urls").value }); $("urlsMsg").textContent = `${r.added} added (${r.seen - r.added} already known)`; $("urls").value = ""; refresh(); }
+async function requeue(status) { await api("/api/jobs/requeue", { status }); loadJobs(); toast("Back in the queue. The bot takes them when it runs."); }
+let toastT = 0;
+function toast(text) { const t = $("toast"); t.textContent = text; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 3200); }
+const NEED_FIND = { captcha: "captcha", code: "security code", account: "account", email: "e-mail only", upload: "upload", list: "list", rejected: "not accepted", noform: "form", other: "" };
+function needShow(k) { openJobs("needs_you"); $("jobSearch").value = NEED_FIND[k] || ""; loadJobs(); }
+async function needRetry(b) { if (!confirm(b.dataset.n + " job(s) go back into the queue and the bot tries them again when it runs. Go on?")) return;
+  const r = await api("/api/jobs/requeue", { status: "needs_you", kind: b.dataset.k }); toast((r.n || 0) + " job(s) are back in the queue."); refresh(); }
+async function setJob(id, status) { await api(`/api/jobs/${id}/status`, { status }); loadJobs(); }
+
+const when = t => new Date(t * 1000).toLocaleString([], { month:"short", day:"numeric", hour:"2-digit", minute:"2-digit" });
+// ---------- Jobs tab: status filter + "applied from ... to ..." ----------
+const isoDay = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+const dayKey = t => isoDay(new Date(t * 1000));
+const dayName = t => new Date(t * 1000).toLocaleDateString([], { weekday:"long", day:"numeric", month:"long", year:"numeric" });
+const hostOf = u => { try { return new URL(u).host.replace(/^www\./, ""); } catch (e) { return ""; } };
+const jobQuery = () => "status=" + encodeURIComponent($("jobFilter").value) + "&from=" + encodeURIComponent($("jobFrom").value) + "&to=" + encodeURIComponent($("jobTo").value)
+  + "&place=" + encodeURIComponent($("jobPlace").value) + "&country=" + encodeURIComponent($("jobCountry").value) + "&q=" + encodeURIComponent($("jobSearch").value.trim());
+const sourceName = s => ({ linkedin: "LinkedIn", linkedin_easy: "LinkedIn Easy Apply", linkedin_external: "LinkedIn → company site", manual: "Links you added" })[s] || s.replace(/^portal:/, "");
+let jobTyping = 0;
+function jobSearchChanged() { clearTimeout(jobTyping); jobTyping = setTimeout(loadJobs, 300); }   // not one request per letter
+function jobClear() { ["jobFilter", "jobPlace", "jobCountry", "jobSearch", "jobFrom", "jobTo"].forEach(i => { $(i).value = ""; }); loadJobs(); }
+function jobCountries(list) { const sel = $("jobCountry"), had = sel.value, want = list.map(c => c.country || "-");
+  if (had && !want.includes(had)) want.push(had);
+  if ([...sel.options].slice(1).map(o => o.value).join("|") === want.join("|")) return;
+  sel.innerHTML = '<option value="">All countries</option>' + want.map(c => `<option value="${esc(c)}">${esc(c === "-" ? "No country" : c)}</option>`).join(""); sel.value = had; }
+// a tile or a place on the Dashboard opens the Jobs tab on exactly those jobs
+function openJobs(status, today, place, country) { ["jobSearch", "jobFrom", "jobTo"].forEach(i => { $(i).value = ""; }); $("jobFilter").value = status;
+  if (country && ![...$("jobCountry").options].some(o => o.value === country)) jobCountries([{ country: country === "-" ? "" : country }]);
+  $("jobCountry").value = country || "";
+  jobPlaces(place ? [{ place, n: 0 }] : [], true); $("jobPlace").value = place || "";
+  if (today) { $("jobFrom").value = $("jobTo").value = isoDay(new Date()); } show("jobs"); }
+// the "where" list: LinkedIn, Personio, other job portals, company sites - each with how many jobs under the other filters
+function jobPlaces(list, keep) { const sel = $("jobPlace"), had = sel.value;
+  const opt = (v, n) => `<option value="${esc(v)}">${esc(v === "Company site" ? "Company sites" : v)}${n === null ? "" : " (" + n + ")"}</option>`;
+  let html = `<option value="">All places</option>` + list.map(s => opt(s.place, keep ? null : s.n)).join("");
+  if (had && !list.some(s => s.place === had)) html += opt(had, keep ? null : 0);   // the chosen one stays chosen
+  if (sel._html !== html) { sel._html = html; sel.innerHTML = html; sel.value = had; } }
+function jobRange(fromDaysAgo, toDaysAgo) { const day = n => { const d = new Date(); d.setDate(d.getDate() - n); return isoDay(d); };
+  $("jobFrom").value = fromDaysAgo === undefined ? "" : day(fromDaysAgo); $("jobTo").value = toDaysAgo === undefined ? "" : day(toDaysAgo); jobDatesChanged(); }
+function jobDatesChanged() { if ($("jobFrom").value || $("jobTo").value) $("jobFilter").value = "applied"; loadJobs(); }
+function jobStatusChanged() { if ($("jobFilter").value !== "applied") { $("jobFrom").value = ""; $("jobTo").value = ""; } loadJobs(); }
+function jobRow(j, byDay) {
+  const t = j.status === "applied" ? (j.applied_at ? (byDay ? new Date(j.applied_at * 1000).toLocaleTimeString([], { hour:"2-digit", minute:"2-digit" }) : when(j.applied_at)) : "date not known") : when(j.updated);
+  return `<tr><td>${t}</td><td class="url"><a href="${esc(j.url)}" target="_blank" rel="noopener">${esc(j.title || j.url)}</a>${j.company ? "<br><span class='hint'>" + esc(j.company) + "</span>" : ""}</td>
+    <td>${esc(j.place || "")}<br><span class="hint">${esc(j.site || hostOf(j.url))}<br>found via ${esc(sourceName(j.source))}</span></td><td><span class="st ${esc(j.status)}">${esc(j.status.replace("_", " "))}</span></td><td>${j.status === "applied" ? `<select class="small" style="width:auto" onchange="setOutcome(${j.id}, this.value)" title="What came back for this application?">${[["", "no answer yet"], ["interview", "interview"], ["rejected", "rejected"], ["offer", "offer"]].map(([v, l]) => `<option value="${v}" ${(j.outcome || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select><br>` : ""}${j.score != null ? `<span class="hint">match ${j.score}%</span><br>` : ""}${j.chance != null ? `<span class="hint" title="The bot's own model, from what happened on this site and with this company before. Jobs with a better chance are taken first; none is left out.">chance to go through by itself: ${j.chance}%</span><br>` : ""}${esc(j.note)}${j.own_cv ? `<br><a href="/api/jobs/${j.id}/cv" target="_blank" rel="noopener">CV made for this job</a>` : ""}</td>
+    <td style="white-space:nowrap">${/by e-mail/.test(j.note || "") && j.status !== "applied" && (S.run || {}).mail_button !== false ? `<button class="small" onclick="mailDraft(${j.id})">Write e-mail</button> ` : ""}${j.status === "review" ? `<button class="small primary" onclick="setJob(${j.id},'new')">Yes, apply</button> ` : j.status !== "new" && j.status !== "applied" ? `<button class="small" onclick="setJob(${j.id},'new')">retry</button> ` : ""}${j.status !== "applied" ? `<button class="small" onclick="setJob(${j.id},'applied')">I applied</button> ` : ""}${j.status !== "skipped" && j.status !== "applied" ? `<button class="small" onclick="setJob(${j.id},'skipped')">skip</button>` : ""}</td></tr>`; }
+let jobsRun = 0;
+async function loadJobs() { const run = ++jobsRun, res = await api("/api/jobs?meta=1&" + jobQuery()), rows = res.rows;
+  if (run !== jobsRun) return;   // a newer filter was chosen meanwhile: its answer is the one to show
+  if (!Array.isArray(rows)) { $("jobSummary").textContent = res.error || "Could not load the jobs."; $("jobs").innerHTML = ""; return; }
+  jobPlaces(res.places || []);
+  const narrowed = $("jobPlace").value || $("jobSearch").value.trim();
+  const byDay = $("jobFilter").value === "applied";   // applied jobs are listed day by day
+  // the list is cut at a few thousand rows; the numbers come from the server and cover everything the filter matches
+  const all = res.days || {}, cut = res.total > rows.length ? ` The list shows the newest ${rows.length} of ${res.total}: pick dates to see the older ones (Download CSV has all of them).` : "";
+  let html = "", last = null; const days = [];
+  rows.forEach(j => { if (byDay) { const k = j.applied_at ? dayKey(j.applied_at) : "";
+      if (k !== last) { last = k; days.push({ name: k ? dayName(j.applied_at) : "Applied before the bot (found already applied on the site): date not known", n: 0, key: k });
+        html += `<tr><td colspan="6" style="background:var(--bg)"><b>${esc(days[days.length - 1].name)}</b> <span class="hint" data-day="${days.length - 1}"></span></td></tr>`; }
+      days[days.length - 1].n++; }
+    html += jobRow(j, byDay); });
+  $("jobs").innerHTML = html || `<tr><td colspan="6" class="hint">${narrowed ? "Nothing matches these filters." : $("jobFrom").value || $("jobTo").value ? "No applications on these dates." : "Nothing here yet."}</td></tr>`;
+  $("jobs").querySelectorAll("[data-day]").forEach(e => { const d = days[+e.dataset.day], n = d.key ? (all[d.key] ?? d.n) : (res.undated ?? d.n); e.textContent = n + (n === 1 ? " application" : " applications"); });
+  const nDays = Object.keys(all).length, sent = Object.values(all).reduce((a, n) => a + n, 0);
+  const wait = Math.round(((S.run || {}).captcha_wait_minutes || 0) * 60);
+  const captchaHelp = $("jobFilter").value !== "captcha" || !rows.length ? "" : "These forms were filled, then a captcha came up. If the tab of a job is still open in the bot's browser window: tick the captcha there and send it. "
+    + `If not: press "retry" - the bot fills the form again and waits ${wait} seconds at the captcha for you; after that it leaves the tab open and goes on. Already sent it yourself? Press "I applied". `;
+  $("jobSummary").textContent = !byDay ? (captchaHelp + (narrowed || $("jobFilter").value ? `${res.total} job${res.total === 1 ? "" : "s"} match${res.total === 1 ? "es" : ""} these filters. ` : "") + cut).trim() : `${sent} application${sent === 1 ? "" : "s"} on ${nDays} day${nDays === 1 ? "" : "s"}`
+    + (res.undated ? `, and ${res.undated} found already applied (date not known)` : "") + ". Pick dates above to see one day or a range." + cut; }
+
+let qRun = 0;
+async function loadQuestions() { const run = ++qRun, rows = await api("/api/questions"); if (run !== qRun) return;
+  // what you typed or chose but did not save yet stays, and so does the field you are in
+  const typed = {}, at = document.activeElement && document.activeElement.id;
+  $("questions").querySelectorAll('[id^="qa"]').forEach(e => { if (e.value !== (e.dataset.saved || "")) typed[e.id] = e.value; });
+  $("questions").innerHTML = rows.map(q => { const open = !q.answer; const opts = q.options.filter(o => o && !/^(select|choose|please|bitte|wähl)/i.test(o));
+    const input = opts.length ? `<select id="qa${q.id}" data-saved="${esc(q.answer || "")}"><option value="">choose…</option>${opts.map(o => `<option value="${esc(o)}" data-tr="${esc(o)}" ${o === q.answer ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`
+      : q.kind === "checkbox" ? `<select id="qa${q.id}" data-saved="${esc(q.answer || "")}"><option value="">choose…</option><option ${q.answer === "yes" ? "selected" : ""}>yes</option><option ${q.answer === "no" ? "selected" : ""}>no</option></select>`
+      : `<input type="text" id="qa${q.id}" data-saved="${esc(q.answer || "")}" value="${esc(q.answer || "")}" placeholder="your answer">`;
+    return `<div class="q ${open ? "open" : ""}"><div class="text">${esc(q.text)}</div>
+      <div class="hint" style="font-style:italic" data-tr="${esc(q.text)}"></div>
+      <div class="hint">${q.jobs.map(j => esc((j.title || "job #" + j.id) + (j.company ? " (" + j.company + ")" : ""))).join(" · ")}</div>
+      ${q.suggestion ? `<div class="sugg">You answered a similar question before: "${esc(q.suggestion.text)}" → <b>${esc(q.suggestion.answer)}</b> <button class="small" onclick="useSugg(${q.id})" data-a="${esc(q.suggestion.answer)}" id="sg${q.id}">Use this answer</button></div>` : ""}
+      <div class="row">${input}<button class="${open ? "primary" : ""}" onclick="answer(${q.id})">${open ? "Save answer" : "Update"}</button>${open && (S.run || {}).ai_drafts ? `<button onclick="aiDraft(${q.id}, this)" title="Claude writes a draft from your profile and CV. You read it, correct it, and save it yourself.">Draft with AI</button>` : ""}<span class="hint" id="qd${q.id}"></span></div></div>`; }).join("")
+    || `<p class="hint">No questions yet.</p>`;
+  $("questions").querySelectorAll('[id^="qa"]').forEach(e => { if (e.dataset.saved === undefined) return;
+    // a list keeps the saved answer only when it is one of its options
+    if (e.tagName === "SELECT" && e.value !== e.dataset.saved) e.dataset.saved = e.value;
+    if (typed[e.id] !== undefined) { const saved = e.value; e.value = typed[e.id]; if (e.value !== typed[e.id]) e.value = saved; } });
+  if (at && /^qa\d+$/.test(at) && $(at)) $(at).focus();
+  translateShown(); }
+// English under each question and next to each option. The original text stays: it is what the form asked and what is sent.
+// It is fetched in small parts: the questions themselves first, then the options of short lists, long lists
+// (countries, phone codes) last - and it goes on until everything shown is translated.
+let trRun = 0;
+async function translateShown() { if (!S.run || !S.run.translate_questions) return;
+  const run = ++trRun, shown = () => [...$("questions").querySelectorAll("[data-tr]")];
+  const key = s => s.trim().slice(0, 500).trim(), plain = s => s.replace(/[\s*]+/g, " ").trim().toLowerCase();
+  const qs = [], few = [], many = [];
+  shown().forEach(e => (e.tagName !== "OPTION" ? qs : e.parentNode.options.length <= 30 ? few : many).push(key(e.dataset.tr)));
+  let left = [...new Set([...qs, ...few, ...many])].filter(Boolean), dead = 0; const known = {}, tries = {};
+  while (left.length && run === trRun) {
+    const part = left.slice(0, 40); let r;
+    try { r = await api("/api/translate", { texts: part }); } catch (e) { return; }
+    if (run !== trRun) return;   // the list was loaded again meanwhile: that run goes on
+    let got = 0; part.forEach(t => { const en = (r.map || {})[t]; if (en !== undefined) { known[t] = en; got++; } });
+    const failed = r.failed || []; failed.forEach(t => { tries[t] = (tries[t] || 0) + 1; });   // the others were not even tried yet
+    shown().forEach(e => { const src = e.dataset.tr, en = known[key(src)]; if (!en || plain(en) === plain(src)) return;
+      const text = e.tagName === "OPTION" ? src + "  —  " + en : "English: " + en; if (e.textContent !== text) e.textContent = text; });
+    dead = got ? 0 : dead + 1;
+    if (!got && (!failed.length || dead >= 2)) break;   // the translators cannot be reached now: next time the tab is opened
+    left = left.filter(t => known[t] === undefined && (tries[t] || 0) < 3);
+    left = [...left.filter(t => !tries[t]), ...left.filter(t => tries[t])]; } }   // a text that failed waits at the end
+async function answer(id) { const v = $("qa" + id).value.trim(); if (!v) return; const r = await api("/api/questions/" + id, { answer: v });
+  if (r.learned_skill) { $("learnMsg").textContent = `Learned: "${r.learned_skill}" was added to your skills, so this question is answered automatically from now on.`; await loadSettings(); }
+  loadQuestions(); refresh(); }
+async function aiDraft(id, btn) { const e = $("qa" + id), msg = $("qd" + id); btn.disabled = true; msg.textContent = "writing…";
+  try { const r = await api("/api/questions/" + id + "/draft", {}); if (!r.ok) { msg.textContent = r.error || "No draft."; return; }
+    if (e.tagName === "SELECT") { const o = [...e.options].find(o => o.value.trim().toLowerCase() === r.text.trim().toLowerCase()); if (!o) { msg.textContent = "The draft is not one of the options: " + r.text.slice(0, 80); return; } e.value = o.value; } else e.value = r.text.replace(/\s*\n+\s*/g, " ");
+    msg.textContent = "Draft - read it, correct it, then press Save answer."; } catch (x) { msg.textContent = "Could not get a draft."; } finally { btn.disabled = false; } }
+async function mailDraft(id) { const r = await (await fetch("/api/jobs/" + id + "/mail")).json(); if (!r.ok) { toast(r.error || "No e-mail address."); return; }
+  location.href = "mailto:" + encodeURIComponent(r.to) + "?subject=" + encodeURIComponent(r.subject) + "&body=" + encodeURIComponent(r.body);
+  toast("Your mail program opens with the letter. Attach your CV" + (r.cv ? " (" + r.cv + ")" : "") + " and send it yourself."); }
+function useSugg(id) { const e = $("qa" + id), a = $("sg" + id).dataset.a; e.value = a; if (e.value === a) answer(id); }
+
+// the Activity list on the Dashboard, with its filter. The list holds the last 200 lines.
+let LOG = [];
+const LOG_KINDS = { sent: l => /^APPLIED:/.test(l.msg), bad: l => l.level === "warn" || l.level === "error",
+  me: l => /^(QUESTION:|NEEDS YOU:|CAPTCHA)|log in in the bot's browser|please solve/i.test(l.msg),
+  found: l => /search|discovery|new job\(s\)|found/i.test(l.msg) && !/^(APPLIED|QUESTION|NEEDS YOU|FAILED|SKIPPED)/.test(l.msg) };
+function showLog() { const kind = LOG_KINDS[$("logFilter").value], words = $("logSearch").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const rows = LOG.filter(l => (!kind || kind(l)) && words.every(w => l.msg.toLowerCase().includes(w)));
+  const day = t => new Date(t * 1000).toDateString() === new Date().toDateString() ? "" : new Date(t * 1000).toLocaleDateString([], { month:"short", day:"numeric" }) + " ";
+  setHTML($("log"), rows.map(l => `<div class="${esc(l.level)}">${day(l.ts)}${new Date(l.ts * 1000).toLocaleTimeString()}  ${esc(l.msg)}</div>`).join("")
+    || (kind || words.length ? `<div class="hint">Nothing in the last ${LOG.length} lines matches this filter.</div>` : ""));
+  $("logCount").textContent = kind || words.length ? `${rows.length} of the last ${LOG.length} lines` : ""; }
+
+let settingsTry = 0;
+async function refresh() {
+  const st = await api("/api/state");
+  // the settings did not arrive when the page was opened (the dashboard was just starting): fetch them now
+  if (!S.search && !settingsTry) { settingsTry = 1; loadSettings().catch(() => {}).finally(() => { settingsTry = 0; }); }
+  $("who").textContent = st.user.name || st.user.email;
+  if (!$("acEmail").value) { $("acEmail").value = st.user.email; $("acName").value = st.user.name || ""; }
+  if (IS_ADMIN !== !!st.user.admin || REMOTE_VIEW !== !!st.remote_view) { IS_ADMIN = !!st.user.admin; REMOTE_VIEW = !!st.remote_view; nav(); }
+  if (SETUP_DONE !== st.setup_done) { SETUP_DONE = st.setup_done; nav(); if (!SETUP_DONE) { show("setup"); return; } }
+  $("startBtn").style.display = $("stopBtn").style.display = SETUP_DONE ? "" : "none";
+  $("dot").className = "dot" + (st.running ? " on" : ""); $("statusText").textContent = !SETUP_DONE ? "Set up your account to begin" : st.running ? "Running" + (st.target !== "all" ? " (" + targetName(st.target) + " only)" : "") + ": " + st.status : st.busy_other ? "Stopped (the bot is busy for another user on this PC)" : "Stopped.";
+  $("startBtn").disabled = st.running; $("stopBtn").disabled = !st.running;
+  startLists(st);
+  if (document.activeElement !== $("tailorBox")) $("tailorBox").checked = !!(S.run || {}).tailor_cv;
+  $("captchaBtn").textContent = "Captcha jobs (" + (st.captcha_jobs || 0) + ")";
+  const b = $("qBadge"); if (b) setHTML(b, st.pending_questions ? `<span class="badge">${st.pending_questions}</span>` : "");
+  if (cur !== "home") return;
+  const c = st.counts, t = (k, l) => `<div class="tile k-${k}${c[k] ? "" : " zero"}" onclick="openJobs('${k}')" title="Show these jobs"><b>${c[k] || 0}</b><span>${l}</span></div>`;
+  setHTML($("tiles"), `<div class="tile k-today${st.applied_today ? "" : " zero"}" onclick="openJobs('applied', true)" title="Show these jobs"><b>${st.applied_today}</b><span>applied today</span></div>` + t("applied","applied in total") + t("new","in the queue") + t("needs_answer","waiting for your answer") + t("needs_you","need you") + t("failed","failed") + t("skipped","skipped") + t("dry_run","dry run"));
+  // why jobs wait for you, reason by reason, with one button to send that kind back to the bot
+  const ng = st.need_groups || [];
+  setHTML($("needs"), ng.length && (S.run || {}).need_panel !== false ? `<div class="panel"><h2>Why ${c.needs_you || 0} job(s) need you</h2>` + ng.map(g =>
+    `<div class="nrow"><div class="n">${g.n}</div><div class="t"><b>${esc(g.title)}</b><span>${esc(g.tip)}</span></div>`
+    + `<button class="small" data-k="${esc(g.key)}" onclick="needShow(this.dataset.k)">Show</button>`
+    + (["account", "email"].includes(g.key) ? "" : `<button class="small" data-k="${esc(g.key)}" data-n="${g.n}" onclick="needRetry(this)">Try again</button>`) + `</div>`).join("") + `</div>` : "");
+  // where the applications went: press one to see them
+  setHTML($("places"), (st.applied_places || []).length ? `<span class="hint">Applied where:</span>` + st.applied_places.map(p =>
+    `<button class="small" data-place="${esc(p.place)}" onclick="openJobs('applied', false, this.dataset.place)">${esc(p.place === "Company site" ? "Company sites" : p.place)} · ${p.n}</button>`).join("") : "");
+  // country by country: how many applications went out; press a number to see those jobs
+  const cs = (st.by_country || []), cname = c => c.country || "No country (links you added)", ckey = c => c.country || "-";
+  const cell = (c, n, status, today) => n ? `<td><a href="#" data-c="${esc(ckey(c))}" onclick="openJobs('${status}', ${today ? "true" : "false"}, '', this.dataset.c); return false">${n}</a></td>` : `<td class="hint">0</td>`;
+  setHTML($("countries"), cs.length > 1 || (cs.length === 1 && cs[0].country) ? `<h2>By country</h2><table class="plain"><tr><th>Country</th><th>Applied</th><th>Today</th><th>Need you</th><th>Waiting for your answer</th><th>In the queue</th><th>All jobs</th></tr>`
+    + cs.map(c => `<tr><td><b>${esc(cname(c))}</b></td>${cell(c, c.applied, "applied")}${cell(c, c.today, "applied", true)}${cell(c, c.needs_you, "needs_you")}${cell(c, c.needs_answer, "needs_answer")}${cell(c, c["new"], "new")}${cell(c, c.total, "")}</tr>`).join("") + `</table>` : "");
+  // where answers come from: only shown once something came back
+  const rp = (st.report || []), any = rp.some(g => g.interview + g.offer + g.rejected > 0), pc = g => g.applied ? Math.round(100 * (g.interview + g.offer) / g.applied) + "%" : "";
+  setHTML($("report"), any && (S.run || {}).show_report !== false ? `<h2>What works</h2><p class="hint">Answers to the applications that were sent. "Good answers" = interviews and offers of all applications sent there.</p><table class="plain"><tr><th>Where</th><th>Applied</th><th>Interview</th><th>Offer</th><th>Rejected</th><th>No answer yet</th><th>Good answers</th></tr>`
+    + rp.map((g, i) => (i && rp[i - 1].kind !== g.kind ? `<tr><td colspan="7" style="background:var(--bg)"><b>By country</b></td></tr>` : "")
+      + `<tr><td><b>${esc(g.name === "Company site" ? "Company sites" : g.name)}</b></td><td>${g.applied}</td><td>${g.interview}</td><td>${g.offer}</td><td>${g.rejected}</td><td>${g.applied - g.interview - g.offer - g.rejected}</td><td>${pc(g)}</td></tr>`).join("") + `</table>` : "");
+  const ln = st.learned || [];
+  const im = st.improvements || [], when = t => new Date(t * 1000).toLocaleString([], { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+  setHTML($("improveBox"), im.length ? `<h2>Improvements</h2><p class="hint">What the bot got better at after each application, newest first.</p><div style="max-height:340px;overflow:auto"><table class="plain"><tr><th>When</th><th>After job</th><th>What improved</th></tr>`
+    + im.map(i => `<tr><td style="white-space:nowrap">${when(i.ts)}</td><td>${i.job_id ? "#" + i.job_id + " " + esc((i.title || "").slice(0, 50)) : ""}</td><td>${esc(i.text)}</td></tr>`).join("") + `</table></div>` : "");
+  const br = st.brain || [], BN = { job: "Which jobs go through", button: "Which button opens the form" };
+  const brHTML = br.length ? `<h2>The bot's own model</h2><p class="hint">Trains itself on every result. It tests and tunes itself, and what it expected is compared with what happened. It is used only while it passes (50% = guessing); else the fixed rules work.</p><table class="plain"><tr><th>Learns</th><th>Examples</th><th>Own test</th><th>Right in real life</th><th>Trained</th><th>State</th></tr>`
+    + br.map(m => `<tr><td><b>${esc(BN[m.model] || m.model)}</b></td><td>${m.n}</td><td>${m.acc ? Math.round(m.acc * 100) + "%" : "-"}</td><td>${m.live_asked ? m.live_right + " of " + m.live_asked : "-"}</td><td>${m.rounds}×</td><td>${m.ready ? "in use" : "still learning"}</td></tr>`).join("") + `</table>` : "";
+  setHTML($("learnedBox"), (ln.length || br.length) && (S.run || {}).show_report !== false ? brHTML + (!ln.length ? "" : `<h2>What the bot learned</h2><p class="hint">Found out by the bot itself or seen from what you did in an open tab. It uses this on the next job of the same site.</p><table class="plain"><tr><th>Site</th><th>Learned</th><th>Used</th></tr>`
+    + ln.map(l => `<tr><td><b>${esc(l.host)}</b></td><td>${l.key === "open" ? "the form opens with" : l.key === "success" ? "an application that went out is confirmed with" : esc(l.key)} "${esc(l.value)}"</td><td>${l.hits}×</td></tr>`).join("") + `</table>`) : "");
+  jobCountries(cs);
+  renderTargets(st);
+  let banners = "";
+  if (st.code_wait) banners += `<div class="banner"><b>${esc(st.code_wait)}</b> e-mailed you a security code. Type it here and the bot sends the application: <input id="codeBox" style="width:150px" autocomplete="one-time-code" onkeydown="if (event.key === 'Enter') sendCode()"> <button class="primary" onclick="sendCode()">Send code</button> <span id="codeMsg" class="hint"></span></div>`;
+  if (st.login_wait) banners += `<div class="banner">The bot is waiting at <b>${esc(st.login_wait)}</b>. Log in there in the bot's browser window, then press <button class="primary" onclick="loggedIn()">I am logged in</button></div>`;
+  if (!st.files.cv_path) banners += `<div class="banner">No CV file found. Upload it under "Profile & answers" before starting.</div>`;
+  if (S.run && S.run.dry_run) banners += `<div class="banner">Dry run is ON: forms are filled but nothing is submitted. Turn it off under "Settings" when you are happy with how the bot fills forms.</div>`;
+  if (st.captcha_jobs) banners += `<div class="banner">${st.captcha_jobs} job(s) are filled and stopped at a captcha. <button onclick="openJobs('captcha')">Show them</button></div>`;
+  if (st.followup) banners += `<div class="banner">${st.followup} application(s) have no answer after ${esc((S.run || {}).followup_days || 7)} days. <button onclick="openJobs('followup')">Show them</button></div>`;
+  const got = st.outcomes || {}, gotText = ["interview", "rejected", "offer"].filter(k => got[k]).map(k => `${got[k]} ${k}`).join(" · ");
+  if (gotText) banners += `<div class="hint" style="margin:0 0 10px">Answers so far: ${esc(gotText)}</div>`;
+  if (st.review) banners += `<div class="banner">${st.review} job(s) wait for your yes or no: the bot was not sure enough to apply by itself. <button onclick="openJobs('review')">Decide</button></div>`;
+  if (st.pending_questions) banners += `<div class="banner">${st.pending_questions} question(s) are waiting for your answer in the "Questions" tab.</div>`;
+  setHTML($("banners"), banners);
+  LOG = await api("/api/log"); showLog();
+}
+
+// ---------- setup / learn from CV ----------
+const ABOUT = [["first_name","First name"],["last_name","Last name"],["email","Email"],["phone","Phone (with country code)"],["current_title","Current job title"],["current_employer","Current / most recent employer"],
+  ["total_years","Total years of work experience","number"],["city","City you live in"],["country","Country you live in"],["address","Street address"],["postal_code","Postal code"],
+  ["dob","Date of birth","date"],["nationality","Nationality"],["degree","Highest degree"],["linkedin","LinkedIn profile link"],["github","GitHub link"]];
+const STD = [["salary","Expected yearly salary (number only)"],["salary_currency","Currency"],["start_date","Earliest start date","date"],["notice_period","Notice period (e.g. 30 days)"]];
+const YN = [["work_permit","Do you already have a permit to work in the countries you apply to?"],["needs_sponsorship","Will you need visa sponsorship?"],
+  ["eu_citizen","Are you an EU citizen?"],["willing_to_relocate","Are you willing to relocate?"],["onsite_ok","Can you work on-site or hybrid?"]];
+let F = null;
+function wLang(n = "", l = "") { const tr = document.createElement("tr");
+  tr.innerHTML = `<td><input type="text" placeholder="language" value="${esc(n)}"></td><td><input type="text" placeholder="level" value="${esc(l)}"></td><td><button class="small" onclick="this.closest('tr').remove()">remove</button></td>`; $("w_langs").appendChild(tr); }
+function wSkill(n = "", y = "", fromCv = false) { const tr = document.createElement("tr"); const empty = y === null || y === "" || y === undefined;
+  tr.innerHTML = `<td><input type="text" placeholder="skill" value="${esc(n)}"></td><td><input type="number" min="0" step="0.5" class="${empty && n ? "need" : ""}" value="${empty ? "" : esc(y)}" oninput="this.classList.remove('need')"></td><td>${fromCv ? '<span class="tag">from CV</span>' : ""} <button class="small" onclick="this.closest('tr').remove()">remove</button></td>`; $("w_skills").appendChild(tr); }
+function wFill() { const t = Number(document.querySelector('#w_about [data-k="total_years"]').value || 0);
+  $("w_skills").querySelectorAll("tr").forEach(tr => { const y = tr.querySelectorAll("input")[1]; if (y.value === "") { y.value = t; y.classList.remove("need"); } }); }
+function renderWizard() {
+  const fp = (F && F.profile) || {}, p = S.profile;
+  const val = k => (fp[k] !== undefined && fp[k] !== "" && fp[k] !== 0) ? fp[k] : p[k];
+  const inp = ([k, label, type]) => `<label class="f"><span>${esc(label)}${fp[k] !== undefined && fp[k] !== "" && String(fp[k]) !== String(p[k]) ? '<span class="tag">from CV</span>' : ""}</span><input type="${type || "text"}" data-k="${k}" value="${esc(val(k) ?? "")}"></label>`;
+  $("w_about").innerHTML = ABOUT.map(inp).join("");
+  $("w_std").innerHTML = STD.map(inp).join("") + `<label class="f"><span>Gender (optional, some forms ask)</span><select data-k="gender"><option value="">prefer not to say</option>${["male","female"].map(g => `<option ${p.gender === g ? "selected" : ""}>${g}</option>`).join("")}</select></label>`;
+  $("w_yn").innerHTML = YN.map(([k, label]) => `<label class="f"><span>${esc(label)}</span><select data-yn="${k}"><option value="">choose…</option><option value="1" ${SETUP_DONE && p[k] ? "selected" : ""}>Yes</option><option value="0" ${SETUP_DONE && !p[k] ? "selected" : ""}>No</option></select></label>`).join("");
+  $("w_langs").innerHTML = ""; Object.entries({ ...(p.languages || {}), ...((F && F.languages) || {}) }).forEach(([n, l]) => wLang(n, l));
+  $("w_skills").innerHTML = ""; const fs = (F && F.skills) || {};
+  [...new Set([...Object.keys(fs), ...Object.keys(S.skills)])].forEach(n => wSkill(n, S.skills[n] !== undefined ? S.skills[n] : fs[n], n in fs && !(n in S.skills)));
+  const ty = val("total_years"); $("w_fill").textContent = `Set empty years to my total (${ty || 0})`;
+  $("w_keywords").value = [...new Set([...(S.search.keywords || []), ...((F && F.keywords) || [])])].join("\n");
+  $("w_countries").value = (S.search.countries || []).join("\n");
+  const ex = (F && F.exclude_names) || []; $("w_exRow").style.display = ex.length ? "" : "none";
+  $("w_exText").textContent = "Skip jobs whose title names a technology that is not in my CV (" + ex.join(", ") + ")";
+  $("w_notes").innerHTML = ((F && F.notes) || []).map(n => `<div class="banner" style="margin-top:8px">${esc(n)}</div>`).join("");
+}
+async function analyze() { $("w_msg").textContent = "Reading your CV…";
+  const r = await fetch("/api/cv/analyze", { method:"POST" }).then(r => r.json());
+  if (!r.ok) { $("w_msg").textContent = r.error; return; }
+  F = r.found; S.profile = r.current.profile; S.skills = r.current.skills; S.search = r.current.search; renderWizard();
+  const n = Object.keys(F.skills).length; $("w_msg").textContent = F.chars ? `Read your CV: found ${n} skills and ${F.total_years || 0} years of experience. Check everything below, then Save.` : ""; }
+async function uploadCv(input) { if (await upload("cv_path", input)) analyze(); }
+async function wSave() {
+  const err = m => { $("wErr").textContent = m; return false; }; $("wErr").textContent = "";
+  const p = { ...S.profile };
+  document.querySelectorAll("#tab-setup [data-k]").forEach(i => p[i.dataset.k] = i.type === "number" ? Number(i.value || 0) : i.value.trim());
+  for (const s of document.querySelectorAll("#tab-setup [data-yn]")) { if (s.value === "") return err("Answer all yes/no questions in step 4."); p[s.dataset.yn] = s.value === "1"; }
+  p.has_degree = !!p.degree; p.languages = {};
+  $("w_langs").querySelectorAll("tr").forEach(tr => { const [n, l] = tr.querySelectorAll("input"); if (n.value.trim()) p.languages[n.value.trim().toLowerCase()] = l.value.trim(); });
+  if (!p.first_name || !p.email || !p.phone) return err("First name, email and phone are needed (step 2).");
+  if (!p.cv_path) return err("Upload your CV (step 1).");
+  if (!p.salary || !p.start_date) return err("Expected salary and start date are needed (step 4).");
+  const skills = {}; let missing = 0;
+  $("w_skills").querySelectorAll("tr").forEach(tr => { const [n, y] = tr.querySelectorAll("input"); if (!n.value.trim()) return; if (y.value === "") { missing++; y.classList.add("need"); } else skills[n.value.trim()] = Number(y.value); });
+  if (missing) return err(`${missing} skill(s) have no years (step 3). Enter the years or remove them.`);
+  const lines = id => $(id).value.split("\n").map(s => s.trim()).filter(Boolean);
+  const search = { ...S.search, keywords: lines("w_keywords"), countries: lines("w_countries") };
+  if (!search.keywords.length || !search.countries.length) return err("Add at least one job keyword and one country (step 5).");
+  if (F && F.exclude_title && $("w_ex").checked) search.exclude_title = [...new Set([...(S.search.exclude_title || "").split("|"), ...F.exclude_title.split("|")].filter(Boolean))].join("|");
+  const r = await api("/api/settings", { profile: p, skills, search });
+  if (!r.ok) return err(r.error || "Could not save");
+  await api("/api/setup_done", {}); F = null; $("w_about").innerHTML = ""; $("w_msg").textContent = ""; await loadSettings(); SETUP_DONE = true; nav(); show("home");
+}
+nav(); loadSettings().then(async () => { const st = await api("/api/state"); SETUP_DONE = st.setup_done; nav(); renderWizard(); show(SETUP_DONE ? "home" : "setup"); }); setInterval(refresh, 4000);
+</script>
+</body>
+</html>

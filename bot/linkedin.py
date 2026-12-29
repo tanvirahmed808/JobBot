@@ -1,0 +1,527 @@
+"""LinkedIn: find jobs and apply with Easy Apply, or on the company's own site when the job
+has a plain Apply button. You log in yourself in the bot's browser window."""
+import os
+import random
+import re
+import urllib.parse as up
+
+from . import ats, config, db, discover as links, forms
+from . import tailor
+from .forms import NeedsYou
+
+ROOT = '[data-jbroot="1"]'
+
+
+class DailyLimit(Exception):
+    pass
+
+
+SEARCH_PAUSE = (8, 20)   # seconds between two search pages: an unhurried pace, easy on LinkedIn (Settings change it)
+
+
+UNIT_HOURS = {"minute": 1 / 60, "minuten": 1 / 60, "hour": 1, "stunde": 1, "day": 24, "tag": 24,
+              "week": 168, "woche": 168, "month": 720, "monat": 720, "year": 8760, "jahr": 8760}
+AGE_RX = re.compile(r"(?:(?<!\d)(\d+)\s+(minute|hour|day|week|month|year)s?\s+ago(?![a-z])"   # also "... ago14 hours ago"
+                    r"|\bvor\s+(\d+)\s+(minuten|stunde|tag|woche|monat|jahr)(?:n|en|e)?\b)", re.I)
+
+
+# LinkedIn's own note "You're now using AI-powered job search ..." - closed so it covers nothing
+NOTE_JS = r"""() => { const rx = /AI-powered job search|KI-gest\u00fctzte Jobsuche/i;
+  const hit = [...document.querySelectorAll('div, section, aside, p, span')].filter(e => rx.test(e.innerText || '') && (e.innerText || '').length < 400)
+    .sort((a, b) => a.innerText.length - b.innerText.length)[0];
+  for (let e = hit, i = 0; e && i < 6; e = e.parentElement, i++) {
+    if ((e.innerText || '').length > 600) break;
+    const b = [...e.querySelectorAll('button, [role=button], [aria-label*="ismiss"], [aria-label*="lose"], [aria-label*="chlie"]')]
+      .find(x => x.getBoundingClientRect().height > 0 && !x.closest('a[href]') && x.tagName !== 'A');
+    if (b) { b.click(); return 'closed'; } }
+  return hit ? 'seen' : ''; }"""
+
+
+# Runs in every page of the bot's browser, before the page's own code: on LinkedIn it takes the note
+# out of sight the moment it is drawn, so it never stays on the screen. Nothing is clicked.
+HIDE_NOTE_JS = r"""(() => {
+  if (!/(^|\.)linkedin\.com$/.test(location.hostname) && !window.__jb_note_test) return;
+  const rx = /AI-powered job search|KI-gest\u00fctzte Jobsuche/i;
+  const sweep = () => {
+    if (!document.body || !rx.test(document.body.textContent || '')) return;
+    const hit = [...document.body.querySelectorAll('*')].filter(e => !/^(SCRIPT|STYLE|CODE|TEMPLATE)$/.test(e.tagName)
+        && rx.test(e.textContent || '') && e.textContent.length < 400).sort((a, b) => a.textContent.length - b.textContent.length)[0];
+    if (!hit) return;
+    let box = hit;   // the whole note: as far up as the element still holds nothing but the note
+    while (box.parentElement && box.parentElement !== document.body && (box.parentElement.textContent || '').length < 500) box = box.parentElement;
+    box.style.setProperty('display', 'none', 'important');
+    box.setAttribute('data-jb-hidden', 'note');
+  };
+  let due = 0;
+  const later = () => { if (!due) due = setTimeout(() => { due = 0; try { sweep(); } catch (e) {} }, 150); };
+  const start = () => { try { new MutationObserver(later).observe(document.documentElement, { childList: true, subtree: true, characterData: true }); } catch (e) {} later(); };
+  if (document.documentElement) start(); else document.addEventListener('DOMContentLoaded', start);
+})()"""
+
+
+def close_note(page):
+    """'closed', 'seen' (it is there but has no button the bot can find) or ''."""
+    try:
+        return page.evaluate(NOTE_JS) or ""
+    except Exception:
+        return ""
+
+
+def age_hours(text):
+    """How old the job page says the job is ("Reposted 2 weeks ago", "vor 3 Tagen"), in hours -
+    the smallest age those words allow. None when the page does not say."""
+    m = AGE_RX.search(text or "")
+    if not m:
+        return None
+    n, unit = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+    return int(n) * UNIT_HOURS[unit.lower()]
+
+
+def too_old(text, search):
+    """LinkedIn's search can drop the "posted in the last ..." filter (its AI search says so), so
+    the job's own page is asked. Only a job that is clearly older than the setting counts."""
+    age = age_hours(text)
+    return age is not None and age > links.hours_of(search)
+
+
+MODAL_JS = r"""
+() => {
+  document.querySelectorAll('[data-jbroot]').forEach(e => e.removeAttribute('data-jbroot'));
+  const ds = [...document.querySelectorAll('[role=dialog], dialog')].filter(d => d.getBoundingClientRect().height > 0);
+  const all = ds.map(d => (d.innerText || '').trim());
+  const limit = all.some(t => /Easy Apply limit|Limit für Einfach bewerben|tägliche.{0,30}limit/i.test(t));
+  const m = ds.find(d => /^(Apply to|Apply|Bewerben|Bewerbung bei)/i.test((d.innerText || '').trim()) && d.querySelector('button'));
+  if (m) m.setAttribute('data-jbroot', '1');
+  const btns = m ? [...m.querySelectorAll('button')].map(b => (b.innerText || '').trim()).filter(Boolean) : [];
+  const sent = all.some(t => /application was sent|application sent|Bewerbung wurde gesendet|Bewerbung gesendet/i.test(t));
+  const err = m ? [...m.querySelectorAll('[role=alert], .artdeco-inline-feedback--error')].map(e => (e.innerText || '').trim()).filter(Boolean).join(' | ') : '';
+  return { open: !!m, btns, limit, sent, err, text: m ? (m.innerText || '').replace(/\s+/g, ' ').slice(0, 400) : '' };
+}
+"""
+
+RESUME_JS = r"""
+(cvName) => {
+  const m = document.querySelector('[data-jbroot="1"]'); if (!m) return 'nomodal';
+  const card = e => e.parentElement && e.parentElement.parentElement && e.parentElement.parentElement.parentElement;
+  const rs = [...m.querySelectorAll('input[type=radio]')].filter(e => card(e) && /\.(pdf|docx?)/i.test(card(e).innerText || ''));
+  if (!rs.length) return 'none';
+  rs.forEach(e => e.setAttribute('data-jbskip', '1'));
+  const t = rs.find(e => (card(e).innerText || '').includes(cvName));
+  if (!t) return 'missing';
+  if (!t.checked) { const l = (t.id && document.querySelector('label[for="' + CSS.escape(t.id) + '"]')) || t; l.click(); }
+  return 'selected';
+}
+"""
+
+CLICK_BTN_JS = r"""
+(names) => {
+  const m = document.querySelector('[data-jbroot="1"]'); if (!m) return null;
+  for (const n of names) { const b = [...m.querySelectorAll('button')].find(b => (b.innerText || '').trim() === n); if (b) { b.click(); return n; } }
+  return null;
+}
+"""
+
+SUBMIT = ["Submit application", "Bewerbung senden", "Bewerbung absenden"]
+NEXT = ["Review", "Next", "Continue", "Überprüfen", "Weiter", "Fortfahren"]
+
+# the plain Apply button of a job that is applied to on the company's own site
+EXTERNAL_JS = r"""
+() => {
+  document.querySelectorAll('[data-jbext]').forEach(e => e.removeAttribute('data-jbext'));
+  const RX = /^(Apply|Apply now|Apply on company (web)?site|Bewerben|Jetzt bewerben|Auf (der )?Unternehmenswebsite bewerben)$/i;
+  const b = [...document.querySelectorAll('main button, main a')].find(b =>
+    b.getBoundingClientRect().height > 0 && RX.test((b.innerText || '').replace(/\s+/g, ' ').trim()));
+  if (!b) return null;
+  b.setAttribute('data-jbext', '1');
+  return { href: b.tagName === 'A' ? (b.href || '') : '' };
+}
+"""
+
+
+def _is_linkedin(url):
+    return bool(re.search(r"(^|\.)linkedin\.com$", up.urlparse(url).netloc.split(":")[0], re.I))
+
+
+def _unwrap(url):
+    """LinkedIn wraps outgoing links in a redirect. Return the company address, or '' if there is none."""
+    if not (url or "").startswith("http"):
+        return ""
+    if not _is_linkedin(url):
+        return url
+    return next((u for u in links.expand(url)[1:] if u.startswith("http") and not _is_linkedin(u)), "")
+
+
+def external_url(page):
+    """Address of the company page behind the Apply button. None = this job has no such button."""
+    b = page.evaluate(EXTERNAL_JS)
+    if not b:
+        return None
+    url = _unwrap(b["href"])
+    if url:
+        return url
+    ctx, start = page.context, page.url
+    before = len(ctx.pages)
+    page.locator('[data-jbext="1"]').first.click(timeout=5000)
+    for _ in range(20):
+        page.wait_for_timeout(500)
+        if len(ctx.pages) > before:  # the company site opened in a new tab
+            tab = ctx.pages[-1]
+            try:
+                tab.wait_for_load_state("domcontentloaded", timeout=15000)
+            except Exception:
+                pass
+            for _ in range(16):
+                url = _unwrap(tab.url)
+                if url:
+                    break
+                tab.wait_for_timeout(500)
+            try:
+                tab.close()
+            except Exception:
+                pass
+            break
+        if page.url != start and _unwrap(page.url):  # same tab
+            url = _unwrap(page.url)
+            break
+    if not url:
+        # LinkedIn may have put a window of its own in the way; the bot does not click through those
+        raise NeedsYou("LinkedIn's Apply button did not open the company site - open the job and apply yourself")
+    return url
+
+
+def _apply_external(page, job, url, profile, skills, run, status):
+    host = up.urlparse(url).netloc
+    db.set_job(job["id"], source="linkedin_external")
+    status(f"this LinkedIn job is applied to on the company site: {host}")
+    try:
+        result, note = ats.apply(page, dict(job, url=url), profile, skills, run, status)
+    except NeedsYou as e:
+        raise NeedsYou(f"{e} - company site: {url[:300]}") from None
+    return result, f"on {host}. {note}".strip()[:600]
+
+
+def ensure_login(page, status, stop):
+    page.goto("https://www.linkedin.com/feed/", wait_until="domcontentloaded", timeout=45000)
+    page.wait_for_timeout(2500)
+    waited = 0
+    while re.search(r"/login|/authwall|/checkpoint|/uas/|signup", page.url):
+        if stop.is_set() or waited > 600:
+            return False
+        status("LinkedIn: please LOG IN in the bot's browser window (waiting up to 10 min)")
+        page.wait_for_timeout(5000)
+        waited += 5
+    return True
+
+
+CARDS_JS = r"""() => { const seen = {};
+  const put = (id, el, own) => { if (!id) return;
+    const li = el.closest('li') || el.closest('[data-job-id], [data-occludable-job-id]') || el.parentElement || el;
+    const text = li.innerText || '';
+    const lines = text.split('\n').map(s => s.trim()).filter(Boolean);
+    const title = ((own ? el.innerText : '') || '').split('\n')[0].trim() || lines[0] || '';
+    if (!title) return;
+    if (!seen[id] || title.length > seen[id].title.length)
+      seen[id] = { id, title, company: lines.find(l => l !== title && !/verified|with verification/i.test(l)) || '',
+                   applied: /\bApplied\b|Beworben/.test(text), text: text.slice(0, 600), kind: 'old' }; };
+  document.querySelectorAll('a[href*="/jobs/view/"]').forEach(a => {
+    const m = a.href.match(/\/jobs\/view\/(?:[^\/?#]*-)?(\d{6,})/); if (m) put(m[1], a, true); });
+  document.querySelectorAll('[data-job-id], [data-occludable-job-id]').forEach(e => {
+    const id = e.getAttribute('data-job-id') || e.getAttribute('data-occludable-job-id'); if (/^\d{6,}$/.test(id || '')) put(id, e, false); });
+  // LinkedIn's new search page: one box per job, named after the job's number. The title is the line that is
+  // written twice (once for screen readers); a box whose title is not drawn yet has none and is counted only.
+  document.querySelectorAll('[role="button"][componentkey^="job-card-component-ref-"]').forEach(c => {
+    const id = (c.getAttribute('componentkey').match(/(\d{6,})$/) || [])[1]; if (!id) return;
+    const text = c.innerText || '';
+    const twice = c.querySelector('p span[aria-hidden="true"]');
+    const title = twice ? (twice.innerText || '').trim().replace(/\s*\(Verified job\)\s*$/i, '') : '';
+    const ps = [...c.querySelectorAll('p')].map(p => (p.innerText || '').split('\n')[0].trim()).filter(Boolean);
+    const company = title ? (ps.find(t => t !== title && !t.startsWith(title)) || '') : '';
+    seen[id] = { id, title, company, applied: /\bApplied\b|Beworben/.test(text), text: text.slice(0, 600), kind: 'new' }; });
+  return Object.values(seen); }"""
+
+NEXT_JS = r"""() => { const b = document.querySelector('[data-testid="pagination-controls-next-button-visible"]');
+  if (!b || b.disabled || b.getAttribute('aria-disabled') === 'true') return false; b.scrollIntoView({ block: 'center' }); b.click(); return true; }"""
+
+GENERIC = set("""senior junior lead principal staff mid level developer engineer entwickler softwareentwickler software full stack fullstack
+  backend frontend front back end web application applications specialist expert consultant architect manager and und for the in of m w d f x""".split())
+
+
+def core_words(keywords):
+    """The words of your search words that say what the job is about (".net", "c#", "angular"), without "senior", "developer" ..."""
+    out = set()
+    for kw in keywords or []:
+        words = [w for w in re.split(r"[\s/,()|]+", kw.lower()) if w]
+        out.update([w for w in words if w not in GENERIC] or words)
+    return out
+
+
+def about(title, keywords):
+    """Does the title name one of those words? LinkedIn's new search also lists jobs that have nothing to do with the search."""
+    t = (title or "").lower()
+    return any(re.search(r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])", t) for w in core_words(keywords))
+
+
+NEW_PAGE_MIN = 3
+NOT_A_TITLE = re.compile(r"\?\s*$|^(show|see|view|learn|dismiss|save|apply|easy apply|next|previous|feedback|mehr|anzeigen|weiter)\b|helpful|hilfreich", re.I)
+
+
+def real_title(title):
+    """A job title, not a button or a question of the page ("Is this information helpful?")."""
+    t = (title or "").strip()
+    return 3 <= len(t) <= 200 and not NOT_A_TITLE.search(t)
+
+
+def keep_page(page):
+    """The new search page could not be read: its HTML is kept on this PC (data/<you>/debug/) so the reading can be fixed."""
+    try:
+        d = os.path.join(db.user_dir(), "debug")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "linkedin_search.html"), "w", encoding="utf-8") as f:
+            f.write(page.content()[:3_000_000])
+    except Exception:
+        pass
+
+
+def in_words(search, easy_only):
+    """The time and Easy Apply wishes as words for LinkedIn's new search box ("type them into search")."""
+    h = links.hours_of(search)
+    age = "posted in the past 24 hours" if h <= 24 else "posted in the past week" if h <= 168 else "posted in the past month" if h <= 720 else ""
+    return " ".join(x for x in (age, "easy apply" if easy_only else "") if x)
+
+
+def search_pages(kw, country, search, easy_only, new_first=True):
+    """The addresses to try for one search. First LinkedIn's new search page, asked the way a person types
+    it (no old filter codes, so LinkedIn has nothing to warn about); then the old address with its codes."""
+    secs = links.hours_of(search) * 3600
+    out = []
+    if new_first:
+        text = " ".join(x for x in (kw, "in " + country if country else "", in_words(search, easy_only)) if x)
+        out.append(("new", "https://www.linkedin.com/jobs/search-results/?" + up.urlencode({"keywords": text})))
+    for start in (0, 25):
+        params = {"keywords": kw, "location": country, "f_TPR": f"r{secs}", "start": start}
+        if easy_only:
+            params["f_AL"] = "true"
+        out.append(("old", "https://www.linkedin.com/jobs/search/?" + up.urlencode(params)))
+    return out
+
+
+def discover(page, search, status, stop, easy_only=True):
+    """Add jobs matching the search settings: Easy Apply only, or (easy_only=False) also the ones
+    that are applied to on the company's site. Returns number of new jobs."""
+    added, searched, new_first, said = 0, False, True, set()
+    source = "linkedin_easy" if easy_only else "linkedin"
+    inc, exc = search.get("include_title") or "", search.get("exclude_title") or ""
+
+    def say(key, text, level="info"):
+        if key not in said:
+            said.add(key)
+            db.log(text, level)
+
+    for country in search.get("countries", []):
+        for kw in search.get("keywords", []):
+            if stop.is_set():
+                return added
+            status(f"LinkedIn search: {kw} / {country}")
+            new_worked = False
+            for kind, url in search_pages(kw, country, search, easy_only, new_first):
+                if kind == "old" and new_worked:
+                    break
+                if searched:
+                    end = random.uniform(*SEARCH_PAUSE)
+                    while end > 0 and not stop.is_set():
+                        page.wait_for_timeout(500)
+                        end -= 0.5
+                    if stop.is_set():
+                        return added
+                searched = True
+                try:
+                    page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                    page.wait_for_timeout(random.randint(3500, 6500) if SEARCH_PAUSE[1] else 3500)   # a look at the page first
+                    note = close_note(page)
+                    for _ in range(8 if kind == "new" else 5):
+                        page.mouse.move(350, 500)
+                        page.mouse.wheel(0, 1600)
+                        page.wait_for_timeout(random.randint(900, 1800))
+                    note = close_note(page) or note   # it may only show once the list is loaded
+                    cards = page.evaluate(CARDS_JS)
+                    here = page.url
+                except Exception as e:
+                    if "has been closed" in str(e):
+                        raise   # the bot's browser window is gone: nothing more can be searched
+                    db.log(f"LinkedIn search failed ({kw}): {str(e)[:120]}", "warn")
+                    break
+                if note:
+                    say("note", "LinkedIn shows its note \"You're now using AI-powered job search\" - LinkedIn's own message, not an error; "
+                        "the bot keeps it off the screen. Leave the bot's browser window open.")
+                if kind == "new":
+                    boxes = [c for c in cards if c.get("kind") == "new"]
+                    if len(boxes) < NEW_PAGE_MIN:   # the list is not there in the form the bot knows
+                        keep_page(page)
+                        say("new0", f"LinkedIn's new search page showed no list of jobs the bot can read ({len(boxes)} found, it ended at {here[:160]}) - using the old search address", "warn")
+                        continue
+                    new_worked = True
+                    try:   # one more page of the list, when there is one
+                        if page.evaluate(NEXT_JS):
+                            page.wait_for_timeout(random.randint(3500, 6500) if SEARCH_PAUSE[1] else 800)
+                            for _ in range(8):
+                                page.mouse.move(350, 500)
+                                page.mouse.wheel(0, 1600)
+                                page.wait_for_timeout(random.randint(900, 1800) if SEARCH_PAUSE[1] else 100)
+                            ids = {c["id"] for c in boxes}
+                            boxes += [c for c in page.evaluate(CARDS_JS) if c.get("kind") == "new" and c["id"] not in ids]
+                    except Exception as e:
+                        if "has been closed" in str(e):
+                            raise
+                    cards = [c for c in boxes if real_title(c["title"])]
+                    fit = [c for c in cards if inc or about(c["title"], search.get("keywords"))]
+                    say("new1", "LinkedIn: searching on its new search page, in words, like a person does")
+                    db.log(f"LinkedIn new search ({kw}): {len(boxes)} jobs listed, {len(fit)} of them about your search words")
+                    cards = fit
+                else:
+                    cards = [c for c in cards if c.get("kind") != "new"]
+                    if not cards:
+                        break
+                    if "new0" in said and new_first:
+                        new_first = False   # the old address works where the new one did not: use only the old one for the rest of this round
+                    if "f_TPR" not in here:
+                        say("tpr", "LinkedIn dropped the time filter from the old search address", "warn")
+                for c in cards:
+                    if c["applied"]:
+                        continue
+                    if exc and re.search(exc, c["title"], re.I):
+                        continue
+                    if inc and not re.search(inc, c["title"], re.I):
+                        continue
+                    if too_old(c.get("text") or "", search):   # the list itself says "Posted 3 days ago": not what you asked for
+                        continue
+                    if kind == "new" and easy_only and not re.search(r"Easy Apply|Einfach bewerben", c.get("text") or ""):
+                        continue
+                    if db.add_job(f"https://www.linkedin.com/jobs/view/{c['id']}/", source, c["title"], c["company"], country):
+                        added += 1
+    return added
+
+def apply(page, job, profile, skills, run, status):
+    """Returns ('applied'|'dry_run'|'skipped', note). Raises NeedAnswers / NeedsYou / DailyLimit.
+    With run['linkedin_external'] a job without Easy Apply is applied to on the company's site (ats.apply)."""
+    cv_name = os.path.basename(profile.get("cv_path") or "")
+    page.goto(job["url"], wait_until="domcontentloaded", timeout=45000)
+    page.wait_for_timeout(3500)
+    if re.search(r"/login|/authwall|/checkpoint", page.url):
+        raise NeedsYou("LinkedIn logged out - log in again in the bot's browser")
+    if not job.get("company"):
+        try:  # the tab title of a LinkedIn job reads "Job title | Company | LinkedIn"
+            m = re.match(r"(?:\(\d+\+?\)\s*)?.+ \| (.+?) \| LinkedIn\s*$", page.title() or "")
+            if m:
+                db.set_job(job["id"], company=m.group(1).strip()[:200])
+        except Exception:
+            pass
+    top = page.evaluate("() => (document.querySelector('main') || document.body).innerText.slice(0, 2500)")
+    if re.search(r"No longer accepting applications|Keine Bewerbungen mehr", top):
+        return "skipped", "no longer accepting applications"
+    # only when you switch it on (Settings): a job the search brought is applied to, whatever its age
+    if (run.get("skip_old_jobs") and job.get("source") != "manual" and not job.get("note")
+            and too_old(top[:600], config.get("search") or {})):
+        return "skipped", f"older than your setting ({links.hours_of(config.get('search') or {})} hours) - LinkedIn's search did not keep the time filter"
+    easy = r"""() => [...document.querySelectorAll('main button, main a')]
+        .find(b => /^(Easy Apply|Einfach bewerben)$/.test((b.innerText || '').trim()))"""
+    done = re.search(r"Applied \d+ |Application submitted|Bewerbung gesendet|Applied on", top)
+    # LinkedIn takes the Easy Apply button away once you applied. While it is still there, words like
+    # "Applied ..." come from somewhere else on the page and do not mean that this job is done.
+    if done and not page.evaluate(f"() => !!({easy})()"):
+        seen = re.sub(r"\s+", " ", top[max(0, done.start() - 60):done.end() + 60]).strip()
+        return "applied", f"already applied earlier (LinkedIn shows: \"{seen}\")"
+
+    # setting "tailor_cv": a CV for this job, made from the description on this page
+    profile = tailor.profile_for(page, job, profile, run, skills, linkedin=True)
+    profile = dict(profile, _cv_checked=True)   # decided here, on the job's own page: not again on the company site
+    cv_name = os.path.basename(profile.get("cv_path") or "")
+    clicked = page.evaluate(f"() => {{ const b = ({easy})(); if (b) {{ b.click(); return true; }} return false; }}")
+    if not clicked:
+        if not run.get("linkedin_external"):
+            return "skipped", "no Easy Apply button (external or closed)"
+        url = external_url(page)
+        if not url:
+            return "skipped", "no Easy Apply or Apply button (closed?)"
+        return _apply_external(page, job, url, profile, skills, run, status)
+
+    st = None
+    for _ in range(12):
+        page.wait_for_timeout(1000)
+        st = page.evaluate(MODAL_JS)
+        if st["limit"]:
+            raise DailyLimit()
+        if st["open"]:
+            break
+        page.evaluate(r"""() => { const a = [...document.querySelectorAll('a,button')].find(a => /^(Continue applying|Bewerbung fortsetzen)$/.test((a.innerText || '').trim())); if (a) a.click(); }""")
+    if not st or not st["open"]:
+        raise NeedsYou("Easy Apply window did not open")
+
+    state, notes, last_fp, same = {}, [], None, 0
+    for step in range(20):
+        st = page.evaluate(MODAL_JS)
+        if st["limit"]:
+            raise DailyLimit()
+        if st["sent"] or not st["open"]:
+            return "applied", "; ".join(notes)[:300]
+        # A CV made for this job is never taken from the files LinkedIn has stored: one of the same name can be
+        # the CV of another job, or an older one of this job. It is uploaded.
+        r = page.evaluate(RESUME_JS, "\x00 always upload" if profile.get("_cv_made") else cv_name)
+        if r == "selected":
+            state.setdefault("uploaded", set()).add("cv")
+        status(f"Easy Apply step {step + 1}")
+        notes += forms.fill(page, job["id"], profile, skills, root=ROOT, linkedin=True, state=state)
+        if r == "missing":
+            if "cv" not in state.get("uploaded", ()):
+                # LinkedIn would send the file it has selected by itself - the last one used, perhaps for another job
+                _discard(page)
+                raise NeedsYou("could not upload your CV in the Easy Apply window - LinkedIn would have sent another stored file")
+            if "uploaded your CV to LinkedIn" not in notes:
+                notes.append("uploaded your CV to LinkedIn")
+        page.wait_for_timeout(600)
+        st = page.evaluate(MODAL_JS)
+        if any(b in SUBMIT for b in st["btns"]):
+            if run.get("dry_run"):
+                _discard(page)
+                return "dry_run", "filled, NOT submitted (dry run)"
+            page.evaluate(CLICK_BTN_JS, SUBMIT)
+            for _ in range(8):
+                page.wait_for_timeout(1000)
+                s2 = page.evaluate(MODAL_JS)
+                if s2["sent"] or not s2["open"]:
+                    _close(page)
+                    return "applied", "; ".join(notes)[:300]
+            raise NeedsYou("submit clicked but no confirmation: " + s2.get("err", "")[:200])
+        if not page.evaluate(CLICK_BTN_JS, NEXT):
+            raise NeedsYou(f"no Next/Submit button in Easy Apply window (buttons there: {' | '.join(st['btns'])[:200] or 'none'}; "
+                           f"window says: {st['text'][:150]})")
+        page.wait_for_timeout(2000)
+        s2 = page.evaluate(MODAL_JS)
+        fp = s2["text"]
+        same = same + 1 if fp == last_fp else 0
+        last_fp = fp
+        if s2["err"] and same >= 1:
+            _discard(page)
+            raise NeedsYou("LinkedIn rejected an answer: " + s2["err"][:200])
+        if same >= 3:
+            _discard(page)
+            raise NeedsYou("stuck on an Easy Apply step")
+    _discard(page)
+    raise NeedsYou("too many Easy Apply steps")
+
+
+def _close(page):
+    try:
+        page.evaluate(r"""() => { const b = document.querySelector('[role=dialog] button[aria-label*="Dismiss"], [role=dialog] button[aria-label*="schließen"]'); if (b) b.click(); }""")
+        page.wait_for_timeout(600)
+    except Exception:
+        pass
+
+
+def _discard(page):
+    try:
+        _close(page)
+        page.evaluate(r"""() => { const b = [...document.querySelectorAll('[role=alertdialog] button, [role=dialog] button')]
+            .find(b => /^(Discard|Verwerfen)$/.test((b.innerText || '').trim())); if (b) b.click(); }""")
+        page.wait_for_timeout(600)
+    except Exception:
+        pass

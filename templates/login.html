@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>JobBot</title>
+<style>
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.5 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; background:linear-gradient(160deg,#eef3ff 0%,#f3f5f9 55%,#eaf6f0 100%); color:#18202c; display:flex; min-height:100vh; align-items:center; justify-content:center; padding:16px; }
+  .box { background:#fff; border:1px solid #e1e6ee; border-radius:16px; padding:30px; width:380px; max-width:100%; box-shadow:0 2px 4px rgba(20,30,50,.04), 0 12px 36px rgba(20,30,50,.09); }
+  h1 { font-size:22px; margin:0 0 4px; display:flex; align-items:center; gap:10px; letter-spacing:-.3px; }
+  h1::before { content:"J"; display:inline-flex; align-items:center; justify-content:center; width:36px; height:36px; border-radius:10px; background:linear-gradient(135deg,#3b7bff,#1b47b0); color:#fff; font-size:19px; font-weight:700; }
+  p { color:#627084; margin:0 0 18px; }
+  .tabs { display:flex; gap:4px; margin-bottom:16px; background:#f3f5f9; border-radius:10px; padding:4px; } .tabs button { flex:1; border-color:transparent; background:transparent; color:#627084; }
+  button { font:inherit; border:1px solid #e1e6ee; background:#fff; border-radius:8px; padding:8px 13px; cursor:pointer; transition:background .12s; }
+  .tabs button.on { background:#fff; color:#2459d6; font-weight:600; box-shadow:0 1px 3px rgba(20,30,50,.12); }
+  button.primary { background:#2459d6; border-color:#2459d6; color:#fff; width:100%; margin-top:6px; padding:10px; font-weight:600; box-shadow:0 1px 2px rgba(36,89,214,.35); }
+  button.primary:hover { background:#1b47b0; }
+  label { display:block; font-size:12px; color:#627084; margin-bottom:12px; }
+  input { font:inherit; width:100%; border:1px solid #e1e6ee; border-radius:8px; padding:9px 11px; margin-top:4px; }
+  input:focus { border-color:#2459d6; box-shadow:0 0 0 3px rgba(36,89,214,.14); outline:none; }
+  #err { color:#b3261e; min-height:20px; margin-top:8px; } .note { font-size:12px; color:#627084; margin-top:14px; border-top:1px solid #e1e6ee; padding-top:12px; }
+</style></head><body>
+<div class="box">
+  <h1>JobBot</h1><p id="lead">Your own job-application assistant.</p>
+  <div class="tabs" id="tabs"><button id="tSign" class="on" onclick="mode('signup')">Create account</button><button id="tLog" onclick="mode('login')">Log in</button></div>
+  <form onsubmit="go(event)">
+    <label id="nameRow">Your full name<input id="name" autocomplete="name"></label>
+    <label id="emailRow">Email<input id="email" type="email" autocomplete="email"></label>
+    <label id="passRow"><span id="passLabel">Password</span><input id="password" type="password" autocomplete="new-password" minlength="8"></label>
+    <button class="primary" id="btn">Create account</button>
+  </form>
+  <div id="err"></div><div id="okMsg" style="color:#12784a"></div>
+  <div style="text-align:center;margin-top:6px"><a href="#" id="forgot" onclick="mode('forgot'); return false" style="color:#2459d6;font-size:13px;display:none">Forgot password?</a>
+    <a href="#" id="back" onclick="mode('login'); return false" style="color:#2459d6;font-size:13px;display:none">Back to log in</a></div>
+  <div class="note">This password only protects your JobBot account; it is not your LinkedIn password. Use one that you use nowhere else.</div>
+</div>
+<script>
+const el = id => document.getElementById(id), token = new URLSearchParams(location.search).get("reset");
+const TEXT = { signup:"Create account", login:"Log in", forgot:"E-mail me a password link", reset:"Save new password" };
+let m = "signup", OPEN = { signup:true, mail:false };
+function mode(x) { m = x; el("tSign").className = x === "signup" ? "on" : ""; el("tLog").className = x === "login" ? "on" : "";
+  el("tabs").style.display = x === "signup" || x === "login" ? "" : "none"; el("tSign").style.display = OPEN.signup ? "" : "none";
+  el("nameRow").style.display = x === "signup" ? "" : "none"; el("emailRow").style.display = x === "reset" ? "none" : "";
+  el("passRow").style.display = x === "forgot" ? "none" : ""; el("passLabel").textContent = x === "reset" ? "New password (at least 8 characters)" : "Password";
+  el("btn").textContent = TEXT[x]; el("btn").style.display = "";
+  el("forgot").style.display = x === "login" ? "" : "none"; el("back").style.display = x === "forgot" || x === "reset" ? "" : "none";
+  el("lead").textContent = x === "forgot" ? "Write your e-mail address. You get a link to set a new password." : x === "reset" ? "Choose a new password." : "Your own job-application assistant.";
+  el("password").autocomplete = x === "login" ? "current-password" : "new-password"; el("err").textContent = ""; el("okMsg").textContent = ""; }
+async function go(e) { e.preventDefault(); el("err").textContent = ""; el("okMsg").textContent = "";
+  const body = m === "reset" ? { token, password: el("password").value } : m === "forgot" ? { email: el("email").value } : { email: el("email").value, password: el("password").value, name: el("name").value };
+  if (m !== "reset" && !body.email) { el("err").textContent = "Write your e-mail address."; return; }
+  const r = await fetch("/api/" + m, { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(body) }).then(r => r.json()).catch(() => ({ ok:false, error:"Could not reach JobBot." }));
+  if (!r.ok) { el("err").textContent = r.error || "Something went wrong."; return; }
+  if (m === "forgot") { el("okMsg").textContent = "If this address has an account, a link is on its way. Look in your inbox (and spam)."; el("btn").style.display = "none"; }
+  else if (m === "reset") { history.replaceState(null, "", "/login"); mode("login"); el("okMsg").textContent = "Password saved. Log in with it now."; }
+  else location.href = "/"; }
+fetch("/api/open").then(r => r.json()).then(o => { OPEN = o; mode(token ? "reset" : o.signup ? m : "login"); }).catch(() => mode(token ? "reset" : m));
+mode(token ? "reset" : "login");
+</script></body></html>

@@ -1,0 +1,30 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Senior .NET Developer | Demo | LinkedIn</title></head><body>
+<main><h1>Senior .NET Developer</h1><p>Demo GmbH · Berlin</p><button id="ea">Easy Apply</button></main>
+<div id="host"></div>
+<script>
+let step = 0; const R = {};
+const steps = [
+ () => `<h3>Contact info</h3><label for="e1">Email address</label><select id="e1" name="email"><option>Select an option</option><option>old@example.com</option><option>alex.sample@example.com</option></select>
+        <label for="p1">Mobile phone number</label><input id="p1" name="phone" value="3036976702"><button onclick="next()">Next</button>`,
+ () => `<h3>Resume</h3><div><div class="card"><div><div><input type="radio" name="res" id="x1" value="old" checked><label for="x1">Select</label></div><p>Alex Sample_CV.pdf 12/8/2026</p></div></div>
+        <div class="card"><div><div><input type="radio" name="res" id="x2" value="new"><label for="x2">Select</label></div><p>Alex_Sample_CV.pdf 12/24/2026</p></div></div></div>
+        <label for="up">Upload resume</label><input type="file" id="up" name="upl" style="display:none"><button onclick="back()">Back</button><button onclick="next()">Next</button>`,
+ () => `<h3>Additional Questions</h3>
+        <label for="q1">How many years of work experience do you have with C#?</label><input id="q1" name="csharp" value="3">
+        <label for="q2">How many years of work experience do you have with MLOps?</label><input id="q2" name="mlops" value="8">
+        <label for="q3">What is your level of proficiency in German?</label><select id="q3" name="german"><option>Select an option</option><option>None</option><option>Conversational</option><option>Professional</option><option>Native or bilingual</option></select>
+        <fieldset><legend>Are you legally authorized to work in Germany?</legend><input type="radio" name="auth" id="a1" value="Yes"><label for="a1">Yes</label><input type="radio" name="auth" id="a2" value="No"><label for="a2">No</label></fieldset>
+        <fieldset><legend>Will you now or in the future require sponsorship for employment visa status?</legend><input type="radio" name="spons" id="s1" value="Yes"><label for="s1">Yes</label><input type="radio" name="spons" id="s2" value="No"><label for="s2">No</label></fieldset>
+        <label for="q4">Wie hoch ist Ihr erwartetes Bruttojahresgehalt in EUR?</label><input id="q4" name="salary">
+        <button onclick="back()">Back</button><button onclick="next()">Review</button>`,
+ () => `<h3>Review your application</h3><label><input type="checkbox" name="follow" id="fo" checked> Follow Demo GmbH to stay up to date with their page.</label>
+        <button onclick="back()">Back</button><button onclick="next()">Submit application</button>`,
+];
+function save(){ document.querySelectorAll('#dlg [name]').forEach(e => { if (e.type==='radio') { if (e.checked) R[e.name]=e.value; } else if (e.type==='checkbox') R[e.name]=e.checked; else if (e.type==='file') R[e.name]=e.files[0]?.name||R[e.name]; else R[e.name]=e.value; }); }
+function render(){ host.innerHTML = `<div role="dialog" id="dlg"><h2>Apply to Demo GmbH</h2><button aria-label="Dismiss">x</button><div>${steps[step]()}</div></div>`; }
+function next(){ save();
+  if (step===2 && (!R.salary || !/^\d+$/.test(R.salary) || !R.auth || !R.spons || R.german==='Select an option')) { render(); document.querySelector('#dlg div').insertAdjacentHTML('beforeend','<span role="alert">Please enter a valid answer</span>'); return; }
+  step++; if (step>=steps.length) { host.innerHTML = `<div role="dialog"><h2>Your application was sent to Demo GmbH</h2><pre id="out">${JSON.stringify(R)}</pre><button aria-label="Dismiss" onclick="0">x</button></div>`; return; } render(); }
+function back(){ save(); step--; render(); }
+ea.onclick = () => { step = 0; render(); };
+</script></body></html>

@@ -1,0 +1,7 @@
+# your own data: accounts, CVs, answers, the browser profile with its logins - never in git
+data/
+.venv/
+__pycache__/
+*.pyc
+.env
+*.log

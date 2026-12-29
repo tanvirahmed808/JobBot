@@ -1,0 +1,21 @@
+# Start:  JOBBOT_DOMAIN=jobs.your-domain.com docker compose up -d --build
+# Caddy gets the https certificate for that domain by itself (the domain must point to this server, ports 80 and 443 open).
+services:
+  jobbot:
+    build: .
+    restart: unless-stopped
+    shm_size: "2gb"            # Chrome needs shared memory
+    volumes:
+      - ./data:/app/data
+    environment:
+      JOBBOT_MAX_BOTS: "${JOBBOT_MAX_BOTS:-3}"
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    command: caddy reverse-proxy --from ${JOBBOT_DOMAIN:?set JOBBOT_DOMAIN to your domain} --to jobbot:5005
+    volumes:
+      - caddy_data:/data
+    depends_on: [jobbot]
+volumes:
+  caddy_data:

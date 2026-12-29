@@ -1,0 +1,824 @@
+"""Read any web form into a list of fields, and fill it using answers.decide()."""
+import os
+import re
+import time
+
+from . import answers, db
+
+EXTRACT_JS = r"""
+(rootSel) => {
+  const root = rootSel ? document.querySelector(rootSel) : document.body;
+  if (!root) return null;
+  const txt = e => ((e && (e.innerText || e.textContent)) || '').replace(/\s+/g, ' ').trim();
+  const vis = e => { if (!e) return false; const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
+    return s.visibility !== 'hidden' && s.display !== 'none' && r.width > 0 && r.height > 0; };
+  const anyVis = e => { let p = e; for (let k = 0; k < 4 && p; k++, p = p.parentElement) if (vis(p)) return true; return false; };
+  const byIds = ids => (ids || '').split(/\s+/).map(i => txt(document.getElementById(i))).filter(Boolean).join(' ');
+  const optLabel = e => {
+    let t = '';
+    if (e.id) { const l = document.querySelector('label[for="' + CSS.escape(e.id) + '"]'); if (l) t = txt(l); }
+    if (!t) { const l = e.closest('label'); if (l) t = txt(l); }
+    if (!t) t = e.getAttribute('aria-label') || '';
+    if (!t && e.parentElement) t = txt(e.parentElement);
+    return (t || e.value || '').slice(0, 200);
+  };
+  const labelOf = e => {
+    let t = '';
+    if (e.id) { const l = document.querySelector('label[for="' + CSS.escape(e.id) + '"]'); if (l) t = txt(l); }
+    if (!t) t = byIds(e.getAttribute('aria-labelledby'));
+    if (!t) t = e.getAttribute('aria-label') || '';
+    if (!t) { const l = e.closest('label'); if (l) t = txt(l); }
+    if (!t) { let p = e.parentElement;
+      for (let k = 0; k < 4 && p; k++, p = p.parentElement) { const c = txt(p); if (c.length > 2 && c.length < 300) { t = c; break; } } }
+    if (!t) t = e.getAttribute('placeholder') || e.getAttribute('title') || e.name || '';
+    return t.slice(0, 400);
+  };
+  const groupLabel = (inputs) => {
+    const e = inputs[0];
+    // a fieldset around THIS question only: its legend is the question. A fieldset around a whole
+    // section ("3. Questions") is only a heading, the question itself stands closer to the options.
+    const fs = e.closest('fieldset');
+    const mine = fs && [...fs.querySelectorAll('input, select, textarea')].every(i => inputs.includes(i) || i.type === 'hidden');
+    if (mine) { const lg = fs.querySelector('legend'); if (lg && txt(lg)) return txt(lg); }
+    const rg = e.closest('[role=radiogroup],[role=group]');
+    if (rg) { const t = byIds(rg.getAttribute('aria-labelledby')) || rg.getAttribute('aria-label'); if (t) return t; }
+    const foreign = p => [...p.querySelectorAll('input, select, textarea')].some(i => !inputs.includes(i) && i.type !== 'hidden');
+    let p = e.parentElement, own = null;
+    for (let k = 0; k < 7 && p && !foreign(p); k++, p = p.parentElement) {
+      own = p;
+      if (inputs.every(i => p.contains(i))) {
+        let c = txt(p);
+        inputs.forEach(i => { const l = optLabel(i); if (l) c = c.replace(l, ' '); });
+        c = c.replace(/\s+/g, ' ').trim();
+        if (c.length > 2) return c.slice(0, 400);
+      }
+    }
+    // the question stands just before the box that holds the options
+    for (let s = own && own.previousElementSibling, k = 0; s && k < 2; s = s.previousElementSibling, k++) {
+      if (s.querySelector('input, select, textarea')) break;
+      if (txt(s).length > 2) return txt(s).slice(0, 400);
+    }
+    const lg = fs && fs.querySelector('legend');
+    return (lg && txt(lg)) || e.name || '';
+  };
+  const req = (e, label) => e.required || e.getAttribute('aria-required') === 'true' || /\*|required|erforderlich|pflicht/i.test(label);
+  // a trap for robots: a field people cannot see (pushed off the page, or made invisible) that must stay empty
+  const trap = (e, type) => {
+    if (['file', 'radio', 'checkbox'].includes(type) || e.tagName === 'SELECT') return false;
+    if (/honeypot|honey_pot|_gotcha|hp[-_]field|\bhp_|_hp\b/i.test((e.name || '') + ' ' + (e.id || '') + ' ' + (e.className || ''))) return true;
+    for (let p = e, k = 0; p && k < 4; p = p.parentElement, k++) {
+      const r = p.getBoundingClientRect(), s = getComputedStyle(p);
+      if (r.width > 0 && (r.right + scrollX < 0 || r.bottom + scrollY < 0)) return true;
+      if (k > 0 && (+s.opacity === 0 || (parseFloat(s.height) <= 1 && s.overflow === 'hidden')) && p.querySelectorAll('input, textarea, select').length === 1
+          && e.tabIndex === -1) return true;
+    }
+    return false;
+  };
+  let n = Date.now() % 100000 * 1000;
+  const tag = e => { if (!e.dataset.jb) e.dataset.jb = String(++n); return e.dataset.jb; };
+  const fields = []; const groups = {};
+  root.querySelectorAll('input, select, textarea').forEach(e => {
+    const type = (e.getAttribute('type') || e.tagName).toLowerCase();
+    if (['hidden', 'submit', 'button', 'image', 'reset', 'search'].includes(type) || e.disabled) return;
+    if (e.closest('[data-jbskip]')) return;
+    // the answer box of a captcha is not a question, and a form that is still closed (a toggle, a dialog) is not on the page yet
+    if (/^(g-recaptcha-response|h-captcha-response|cf-turnstile-response|frc-captcha)/.test(e.name || e.id || '')) return;
+    if (e.form && e.form.getClientRects().length === 0) return;
+    if (trap(e, type)) return;
+    if (type === 'radio' || (type === 'checkbox' && e.name && root.querySelectorAll('input[type=checkbox][name="' + CSS.escape(e.name) + '"]').length > 1)) {
+      if (!anyVis(e)) return;
+      const key = type + ':' + (e.name || tag(e));
+      (groups[key] = groups[key] || []).push(e); return;
+    }
+    // custom dropdowns keep an invisible helper input next to the real one: it is not a question
+    if (e.getAttribute('aria-hidden') === 'true' && e.tabIndex === -1 && !['file', 'radio', 'checkbox'].includes(type)) return;
+    if (type === 'file') {
+      let label = labelOf(e); const own = label;
+      // "Attach" / "Upload" says nothing: take the heading of the upload box and the field's own name
+      const g = e.closest('[role=group][aria-labelledby], [role=group][aria-label], fieldset');
+      const ctx = g ? (byIds(g.getAttribute('aria-labelledby')) || g.getAttribute('aria-label') || txt(g.querySelector('legend')) || '') : '';
+      const hint = (e.id || e.name || '').replace(/[_\-\[\]]+/g, ' ').trim();
+      const generic = /^(attach|upload|choose( a)? file|browse|select( a)? file|add( a)? file|datei(en)? (auswählen|hochladen)|hochladen|durchsuchen|auswählen)?$/i.test(label.replace(/[*:]/g, '').trim());
+      if (generic) label = (ctx + (hint ? ' [' + hint + ']' : '')).trim() || label;
+      else if (ctx && !label.includes(ctx)) label = ctx + ' - ' + label;
+      // required: what the field itself says. Not the heading of a box with several uploads ("fields marked with * are
+      // required"), not the star of "*.pdf", not "not required".
+      const mark = s => { s = s.replace(/\*\.\w+/g, ''); return !/not required|nicht erforderlich|optional|freiwillig/i.test(s) && /\*|required|erforderlich|pflicht/i.test(s); };
+      const alone = !!g && g.querySelectorAll('input[type=file]').length === 1;
+      const required = e.required || e.getAttribute('aria-required') === 'true' || mark(own) || (alone && label !== own && mark(ctx));
+      // own: what the field itself is called. The heading of a box with several uploads ("CV and cover letter")
+      // does not say which of them this one is - it only counts for a field that has no name of its own.
+      fields.push({ jb: tag(e), kind: 'file', label, own, heading: generic || alone || !g, required,
+        value: e.files.length ? e.files[0].name : '', accept: e.accept || '' });
+      return;
+    }
+    if (!anyVis(e)) return;
+    const label = labelOf(e);
+    if (type === 'checkbox') { fields.push({ jb: tag(e), kind: 'checkbox', label, required: req(e, label), checked: e.checked }); return; }
+    if (e.tagName === 'SELECT') {
+      const opts = [...e.options].map(o => o.text.trim());
+      const cur = e.selectedIndex > 0 || (e.selectedIndex === 0 && e.value && !/select|choose|wähl|bitte|^-*$/i.test(opts[0] || '')) ? opts[e.selectedIndex] : '';
+      fields.push({ jb: tag(e), kind: 'select', label, required: req(e, label), options: opts, value: cur }); return;
+    }
+    const combo = e.getAttribute('role') === 'combobox' || !!e.getAttribute('aria-autocomplete');
+    // a custom dropdown shows its chosen value next to the (empty) input
+    const box = combo && !e.value ? (e.closest('[class*="control"]') || e.closest('[class*="select"]')) : null;
+    let shown = box ? txt(box.querySelector('[class*="single-value"], [class*="singleValue"]')) : '';
+    if (box && !shown) {   // several answers chosen: they stand there as chips
+      const chips = [...box.querySelectorAll('[class*="multi-value"], [class*="multiValue"], [class*="MultiValue"]')];
+      shown = chips.filter(c => !chips.some(o => o !== c && o.contains(c))).map(txt).filter(Boolean).join(' | ');
+    }
+    fields.push({ jb: tag(e), kind: e.tagName === 'TEXTAREA' ? 'textarea' : 'text', input_type: type, label,
+      required: req(e, label), value: e.value || shown, shown: !e.value && !!shown, combo, maxlength: e.maxLength > 0 ? e.maxLength : 0 });
+  });
+  // text that belongs to ONE option only: its own wrapper, or what stands between it and the next option
+  const ownText = (e, inputs, shared) => {
+    const others = inputs.filter(i => i !== e);
+    let box = null, p = e.parentElement;
+    while (p && p !== root && !others.some(o => p.contains(o))) { box = p; p = p.parentElement; }
+    let t = box ? txt(box) : '';
+    if (!t) { for (let s = (box || e).nextSibling; s &&!(s.nodeType === 1 && (inputs.includes(s) || others.some(o => s.contains(o)))); s = s.nextSibling) t += ' ' + (s.textContent || ''); }
+    if (shared) t = t.split(shared).join(' ');
+    t = t.replace(/\s+/g, ' ').trim();
+    if (!t && e.value && e.value !== 'on' && e.value.length <= 40 && !/^urn:|^\d{6,}$/.test(e.value)) t = e.value;
+    return t.slice(0, 200);
+  };
+  const distinct = a => a.every(t => t) && new Set(a.map(t => t.toLowerCase())).size === a.length;
+  Object.entries(groups).forEach(([key, inputs]) => {
+    let label = groupLabel(inputs);
+    const kind = key.startsWith('radio') ? 'radio' : 'checkgroup';
+    let opts = inputs.map(optLabel), unreadable = false, html = '';
+    if (inputs.length > 1 && !distinct(opts)) {
+      // several options carry the same text: that text is the question, not an answer
+      const same = new Set(opts.map(t => t.toLowerCase())).size === 1 ? opts[0] : '';
+      const own = inputs.map(i => ownText(i, inputs, same));
+      if (same) label = same;
+      if (distinct(own)) opts = own; else unreadable = true;
+      let box = inputs[0].parentElement;
+      while (box && box !== root && !inputs.every(i => box.contains(i))) box = box.parentElement;
+      html = ((box || inputs[0]).outerHTML || '').replace(/\s+/g, ' ').slice(0, 1700);
+    }
+    const sel = inputs.findIndex(i => i.checked);
+    fields.push({ jb: tag(inputs[0]), kind, label, required: inputs.some(i => i.required) || /\*|required|erforderlich/i.test(label) || kind === 'radio',
+      options: inputs.map((i, k) => ({ jb: tag(i), label: opts[k], checked: i.checked })), value: sel >= 0 ? opts[sel] : '', unreadable, html });
+  });
+  return fields;
+}
+"""
+
+CAPTCHA_JS = r"""
+() => {
+  const q = s => document.querySelector(s);
+  const ts = q('[name="cf-turnstile-response"]');
+  const frc = q('.frc-captcha, [class*="frc-"]');
+  const rec = q('textarea[name="g-recaptcha-response"]');
+  const hc = q('textarea[name="h-captcha-response"]');
+  const frames = [...document.querySelectorAll('iframe')].map(f => { const s = getComputedStyle(f);
+    return { s: f.src || '', h: f.getBoundingClientRect().height, vis: s.visibility !== 'hidden',
+             show: s.display !== 'none' && +s.opacity > 0.1 }; }).filter(f => f.vis);
+  // reCAPTCHA: a tick box you must click, or a picture puzzle that is open now. The small "protected by
+  // reCAPTCHA" badge of the invisible kind is NOT something to solve: it works by itself when the form is sent.
+  const tick = frames.some(f => /recaptcha/i.test(f.s) && /\/anchor/.test(f.s) && !/size=invisible/.test(f.s) && f.h > 30);
+  const puzzle = frames.some(f => /recaptcha/i.test(f.s) && /\/bframe/.test(f.s) && f.h > 100);
+  // hCaptcha built in without its answer field (Recruitee does this): its frame covers the page and stays
+  // hidden until a picture puzzle is shown. A visible, large hCaptcha frame = a puzzle is open for you now.
+  const hpuzzle = !hc && frames.some(f => /hcaptcha/i.test(f.s) && f.h > 100 && f.show);
+  const pending = [];
+  if (ts && (ts.value || '').length < 50) pending.push('turnstile');
+  if (frc && !q('.frc-success')) pending.push('friendlycaptcha');
+  if (rec && (tick || puzzle) && !(rec.value || '').length) pending.push('recaptcha');
+  if ((hc && !(hc.value || '').length) || hpuzzle) pending.push('hcaptcha');
+  if (q('altcha-widget') && !q('altcha-widget [data-state="verified"]')) pending.push('altcha');
+  return pending;
+}
+"""
+
+
+class NeedAnswers(Exception):
+    def __init__(self, qids):
+        self.qids = qids
+        super().__init__(f"{len(qids)} question(s) need your answer")
+
+
+class NeedsYou(Exception):
+    pass
+
+
+abs_path = db.abs_path
+
+
+def extract(page, root=None):
+    return page.evaluate(EXTRACT_JS, root) or []
+
+
+def _loc(page, jb):
+    return page.locator(f'[data-jb="{jb}"]').first
+
+
+UPLOAD_STATE_JS = r"""([jb, id, name]) => {
+  const i = document.querySelector('[data-jb="' + jb + '"]') || (id ? document.getElementById(id) : null);
+  return { shown: (document.body.innerText || '').includes(name), input: !!i, files: i && i.files ? i.files.length : 0,
+           error: /cannot read properties|upload (failed|error)|failed to upload|could not (be )?upload|fehler beim hochladen/i.test(document.body.innerText || '') }; }"""
+
+
+OPTIONAL_RX = re.compile(r"\boptional\b|\bfreiwillig\w*|\bnot required\b|\bnicht erforderlich\b|\bif applicable\b|\bfalls zutreffend\b|\bif any\b", re.I)
+
+
+class UploadStuck(NeedsYou):
+    """The site started to send your CV to its file server and that did not work: the page has to be opened again."""
+
+
+def put_file(page, jb, path, tries=3, wait_ms=500):
+    """Give a file to an upload field and see that the site took it. Some sites send the file to a file server at once and
+    take the field away meanwhile: when that fails (a connection that drops) the empty field comes back - then it is
+    given again. True = taken (or nothing says otherwise), False = it came back empty every time."""
+    name = os.path.basename(path)
+    loc = _loc(page, jb)
+    try:
+        own_id = loc.get_attribute("id", timeout=3000) or ""
+    except Exception:
+        own_id = ""
+    try:   # the page's own upload code must be there before the file is given
+        page.wait_for_load_state("networkidle", timeout=6000)
+    except Exception:
+        pass
+    lost = []   # sending something failed while the file was on its way (a connection that drops)
+    watch = lambda r: lost.append(r.url) if r.method in ("POST", "PUT") else None
+    try:
+        page.on("requestfailed", watch)
+    except Exception:
+        watch = None
+    try:
+        return _put_file(page, jb, loc, own_id, path, name, tries, wait_ms, lost)
+    finally:
+        if watch:
+            try:
+                page.remove_listener("requestfailed", watch)
+            except Exception:
+                pass
+
+
+def _put_file(page, jb, loc, own_id, path, name, tries, wait_ms, lost):
+    for attempt in range(tries):
+        if attempt:   # the field was drawn again and lost the bot's mark: it is found by its own id
+            if not own_id:
+                return False
+            loc = page.locator(f'[id="{own_id}"]').first
+        loc.set_input_files(path, timeout=8000)
+        back_empty = False
+        for tick in range(40):   # up to 20 s
+            page.wait_for_timeout(wait_ms)
+            try:
+                st = page.evaluate(UPLOAD_STATE_JS, [jb, own_id, name])
+            except Exception:
+                return True
+            if st["shown"] or (st["input"] and st["files"] > 0 and tick >= 8 and not st["error"]):
+                return True   # its name is on the page - or a plain field that simply keeps the file
+            if tick >= 3 and ((st["input"] and st["files"] == 0) or st["error"]):
+                back_empty = True
+                break
+            if lost and not st["input"] and tick >= 5:
+                break   # sending failed and the site shows no field any more
+        if not back_empty:
+            if lost and not st["input"]:
+                return False   # the field is gone, the file never arrived: only opening the page again helps
+            return True   # the field is gone and nothing complains: the site is working on the file
+        page.wait_for_timeout(wait_ms * 4)
+    return False
+
+
+def _set_choice(page, jb):
+    loc = _loc(page, jb)
+    try:
+        loc.check(timeout=2500)
+        return
+    except Exception:
+        pass
+    page.evaluate("""jb => { const e = document.querySelector('[data-jb="'+jb+'"]');
+        const l = (e.id && document.querySelector('label[for="'+CSS.escape(e.id)+'"]')) || e.closest('label');
+        (l || e).click(); if (!e.checked) e.click(); }""", jb)
+
+
+def _untick(page, jb):
+    page.evaluate("""jb => { const e = document.querySelector('[data-jb="'+jb+'"]'); if (!e || !e.checked) return;
+        const l = (e.id && document.querySelector('label[for="'+CSS.escape(e.id)+'"]')) || e.closest('label');
+        (l || e).click(); if (e.checked) e.click(); }""", jb)
+
+
+def _select_index(page, f, i):
+    """Choose entry i of a normal list. A list the site hides behind its own widget cannot be clicked: it is set
+    directly, and read back - a list that does not take the choice must never go out with the page's own value."""
+    try:
+        _loc(page, f["jb"]).select_option(index=i, timeout=4000)
+        return
+    except Exception:
+        pass
+    ok = page.evaluate("""([jb, i]) => { const e = document.querySelector('[data-jb="'+jb+'"]'); if (!e || e.disabled) return false;
+        e.selectedIndex = i;
+        e.dispatchEvent(new Event('input', {bubbles: true})); e.dispatchEvent(new Event('change', {bubbles: true}));
+        return e.selectedIndex === i; }""", [f["jb"], i])
+    if not ok:
+        raise RuntimeError("the list did not take the choice")
+
+
+def _shown(page, f):
+    """What a text field or custom dropdown shows now."""
+    try:
+        return page.evaluate("""jb => { const e = document.querySelector('[data-jb="'+jb+'"]'); if (!e) return '';
+            if (e.value) return e.value;
+            const box = e.closest('[class*="control"]') || e.closest('[class*="select"]');
+            const v = box && box.querySelector('[class*="single-value"], [class*="singleValue"], [class*="multi-value"], [class*="multiValue"]');
+            return v ? (v.innerText || '').replace(/\\s+/g, ' ').trim() : ''; }""", f["jb"]) or ""
+    except Exception:
+        return ""
+
+
+# the list a custom dropdown (combobox) opens: its options, and optionally mark one of them for a click
+COMBO_JS = r"""
+([jb, want]) => {
+  const e = document.querySelector('[data-jb="' + jb + '"]'); if (!e) return [];
+  document.querySelectorAll('[data-jbopt]').forEach(o => o.removeAttribute('data-jbopt'));
+  const ids = ((e.getAttribute('aria-controls') || '') + ' ' + (e.getAttribute('aria-owns') || '')).split(/\s+/).filter(Boolean);
+  const box = ids.map(i => document.getElementById(i)).find(Boolean);
+  const t = o => (o.innerText || '').replace(/\s+/g, ' ').trim();
+  let found = box ? [...box.querySelectorAll('[role=option]')] : [];
+  if (!box) {
+    // a dropdown that does not say where its list is: the list carries the id of its input ("react-select-2-input" ->
+    // "react-select-2-option-0"), or it stands inside the dropdown's own box
+    const m = /^(.+)-input$/.exec(e.id || '');
+    if (m) found = [...document.querySelectorAll('[id^="' + CSS.escape(m[1]) + '-option"]')];
+    if (!found.length) {
+      let c = e.closest('[class*="container"]') || e.closest('[class*="select"]');
+      const menu = c && (c.querySelector('[role=listbox]') || c.querySelector('[class*="-menu"], [class*="__menu"]'));
+      if (menu) found = [...menu.querySelectorAll('[role=option], [class*="-option"], [class*="__option"]')];
+    }
+  }
+  const opts = found.filter(o => o.getBoundingClientRect().height > 0 && t(o));
+  if (want !== null) { const o = opts.find(o => t(o) === want); if (o) o.setAttribute('data-jbopt', '1'); }
+  return opts.map(t).slice(0, 400);
+}
+"""
+
+
+def _combo_open(page, f):
+    """Open a custom dropdown and return the options it lists ([] = it is a search box, not a list)."""
+    loc = _loc(page, f["jb"])
+    try:
+        if loc.get_attribute("aria-expanded") != "true":
+            loc.click(timeout=3000)
+        page.wait_for_timeout(500)
+        opts = page.evaluate(COMBO_JS, [f["jb"], None])
+    except Exception:
+        opts = []
+    if opts:
+        return opts
+    # a dropdown whose input is only a 1-pixel helper: it opens when its visible box is pressed
+    try:
+        box = page.evaluate("""jb => { const e = document.querySelector('[data-jb="' + jb + '"]');
+            const c = e && (e.closest('[class*="control"]') || e.closest('[class*="select"]'));
+            if (!c) return null; const r = c.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; }""", f["jb"])
+        if not box:
+            return []
+        _loc(page, f["jb"]).scroll_into_view_if_needed(timeout=2000)
+        box = page.evaluate("""jb => { const c = document.querySelector('[data-jb="' + jb + '"]').closest('[class*="control"], [class*="select"]');
+            const r = c.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }""", f["jb"])
+        page.mouse.click(box["x"], box["y"])
+        page.wait_for_timeout(500)
+        opts = page.evaluate(COMBO_JS, [f["jb"], None])
+        if opts:
+            f["by_box"] = True
+        return opts
+    except Exception:
+        return []
+
+
+def _combo_close(page, f):
+    try:
+        loc = _loc(page, f["jb"])
+        if loc.get_attribute("aria-expanded") == "true" or f.get("by_box"):
+            loc.press("Escape", timeout=1500)
+    except Exception:
+        pass
+    if f.get("by_box"):
+        try:
+            if page.evaluate(COMBO_JS, [f["jb"], None]):   # still open: a press beside it closes it
+                page.keyboard.press("Escape")
+        except Exception:
+            pass
+
+
+def _combo_pick(page, f, label):
+    """Choose one option of a custom dropdown by its exact text."""
+    if not page.evaluate(COMBO_JS, [f["jb"], None]):
+        _combo_open(page, f)
+    page.evaluate(COMBO_JS, [f["jb"], label])
+    page.locator('[data-jbopt="1"]').first.click(timeout=4000)
+    page.wait_for_timeout(300)
+
+
+def _suggestions(page, f, wait_ms):
+    """Wait for the suggestion list of a search box. Returns the suggestions shown."""
+    for _ in range(max(1, wait_ms // 400)):
+        page.wait_for_timeout(400)
+        opts = page.evaluate(COMBO_JS, [f["jb"], None])
+        if opts and not re.match(r"(no (options|results)|keine|loading|lädt)", opts[0], re.I):
+            return opts
+    return []
+
+
+def _fill_text(page, f, value, exact=False):
+    """exact: the text is an answer YOU saved. In a search box only the suggestion that IS that answer may be
+    taken ("Java" must not become "JavaScript"); the first suggestion is only good enough for profile data
+    like your city, where the list words it differently ("Lahore, Punjab, Pakistan")."""
+    loc = _loc(page, f["jb"])
+    same = lambda a, b: re.sub(r"\s+", " ", a).strip().lower() == re.sub(r"\s+", " ", b).strip().lower()
+    not_listed = NeedsYou(f"your answer '{value[:60]}' is not in the list that '{f['label'][:80]}' offers - nothing was guessed")
+    if f.get("maxlength") and len(value) > f["maxlength"]:
+        value = value[: f["maxlength"]]
+    if f.get("combo") and not f.get("linkedin"):
+        # search box with suggestions (city, school ...): type like a person, then take a suggestion.
+        # No suggestion for "City, Country"? Many of these only know the city.
+        for text in dict.fromkeys([value] if exact else [value, value.split(",")[0].strip()]):
+            try:
+                loc.click(timeout=3000)
+                page.keyboard.press("Control+A")
+                page.keyboard.press("Delete")
+                page.keyboard.type(text, delay=35)
+                found = _suggestions(page, f, 5000)
+                take = next((o for o in found if same(o, text)), None) if exact else (found[0] if found else None)
+                if found and take is None:
+                    page.keyboard.press("Control+A")
+                    page.keyboard.press("Delete")
+                    raise not_listed
+                if take is not None:
+                    page.evaluate(COMBO_JS, [f["jb"], take])
+                    page.locator('[data-jbopt="1"]').first.click(timeout=4000)
+                    page.wait_for_timeout(300)
+                    return
+            except NeedsYou:
+                raise
+            except Exception:
+                pass
+        # no list at all: it behaves like a plain text field, the typed text stays
+    try:
+        loc.fill(value, timeout=4000)
+    except Exception:
+        loc.click(timeout=3000)
+        page.keyboard.press("Control+A")
+        page.keyboard.type(value, delay=20)
+    if f.get("combo"):
+        # autocomplete field: pick the first suggestion if a list opens (for an answer you saved: only the same text)
+        try:
+            page.wait_for_timeout(1200)
+            opts = page.locator('[role=listbox] [role=option], [role=option]')
+            if opts.first.is_visible(timeout=800):
+                if exact:
+                    texts = [t for t in opts.all_inner_texts()]
+                    hit = next((k for k, t in enumerate(texts) if same(t, value)), None)
+                    if hit is None:
+                        raise not_listed
+                    opts.nth(hit).click(timeout=3000)
+                else:
+                    page.keyboard.press("ArrowDown")
+                    page.keyboard.press("Enter")
+        except NeedsYou:
+            raise
+        except Exception:
+            pass
+    try:
+        loc.dispatch_event("change")
+        loc.blur(timeout=1000)
+    except Exception:
+        pass
+
+
+def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefilled=True, state=None):
+    """Fill every field we can. Raises NeedAnswers if a required field is unknown.
+    `state` remembers what was already uploaded for this job. Returns list of notes."""
+    notes, pending = [], []
+    state = state if state is not None else {}
+    done = state.setdefault("uploaded", set())
+    fields = extract(page, root)
+
+    # 1) uploads first (many sites reset the form after an upload)
+    cv_done = "cv" in done
+    uploaded = False
+    fed = state.setdefault("fed", set())   # upload fields that got their file: some sites empty the field again
+    fed_jb, fed_names = state.setdefault("fed_jb", set()), state.setdefault("fed_names", set())
+
+    def was_fed(i, f):
+        # the same element, the same place and name - also when the site now writes the file name into the label
+        return f["jb"] in fed_jb or (i, f["label"]) in fed or any(j == i and f["label"].startswith(l) for j, l in fed) \
+            or any(n in f["label"] for n in fed_names)
+    may_skip = lambda f: bool(re.search(r"not required|nicht erforderlich|optional|freiwillig", f["label"], re.I))
+    skip_optional = (db.get_setting("run") or {}).get("skip_optional", True) is not False
+    file_fields = [f for f in fields if f["kind"] == "file"]
+    decided = [answers.decide(f, profile, skills, linkedin) for f in file_fields]
+    cv_field = any(d["action"] == "file" and d["which"] == "cv" for d in decided)
+    for i, f in enumerate(file_fields):
+        if f.get("value") or was_fed(i, f):
+            continue
+        d = decided[i]
+        # an upload field without a name of its own gets the CV - only if no field on the page IS the CV field
+        if d["action"] == "skip" and not cv_done and not cv_field and (len(file_fields) == 1 or i == 0) \
+                and not re.search(r"photo|foto|bild|picture|avatar|image|certificate|zeugnis|video", f["label"], re.I) \
+                and not (f.get("accept") or "").strip().lower().startswith("image/"):
+            d = {"action": "file", "which": "cv"}
+        if d["action"] == "file" and d["which"] in done:
+            continue
+        if d["action"] == "file":
+            path = abs_path(profile.get({"cv": "cv_path", "cover": "cover_letter_path", "video": "intro_video_path"}[d["which"]]))
+            if not path or not os.path.exists(path):
+                if d["which"] == "cv":
+                    raise NeedsYou(f"CV file not found: {path}")
+                if d["which"] == "video" and f.get("required") and not may_skip(f):
+                    raise NeedsYou(f"required upload the bot has no file for: {f['label'][:80]}")
+                continue
+            try:
+                if not put_file(page, f["jb"], path):
+                    if d["which"] == "cv":
+                        raise UploadStuck("the site did not take your CV (its file server did not answer) - nothing was sent")
+                    raise RuntimeError("the site did not take the file")
+                uploaded = True
+                done.add(d["which"])
+                fed.add((i, f["label"]))
+                fed_jb.add(f["jb"])
+                fed_names.add(os.path.basename(path))
+                cv_done = cv_done or d["which"] == "cv"
+                notes.append(f"uploaded {d['which']}")
+            except (NeedsYou, UploadStuck):
+                raise
+            except Exception as e:
+                notes.append(f"upload failed ({d['which']}): {str(e)[:80]}")
+        elif f.get("required") and not may_skip(f):
+            raise NeedsYou(f"required upload the bot has no file for: {f['label'][:80]}")
+    if uploaded:
+        page.wait_for_timeout(5000)
+        fields = extract(page, root)
+
+    # 2) everything else
+    was_set = state.setdefault("set", {})   # custom fields the bot filled for this job, and what they showed after it
+    near = lambda a, b: bool(a.strip() and b.strip()) and (answers.norm(a) in answers.norm(b) or answers.norm(b) in answers.norm(a))
+    for f in fields:
+        kind = f["kind"]
+        if kind == "file":
+            continue
+        unread = False
+        if kind == "text" and f.get("combo") and not linkedin and f["label"] in was_set:
+            # filled on an earlier pass. A search box now lists suggestions when it is clicked, a list of several
+            # answers no longer offers the one that was taken: looking again would turn it into a new question.
+            if not f.get("value") or near(f["value"], was_set[f["label"]]):
+                continue
+        if f.get("html"):
+            db.log(f"unusual markup of the question '{f['label'][:60]}': {f['html']}", "debug")
+        if f.get("unreadable"):
+            # the options cannot be told apart, so any choice would be a guess
+            if f.get("required") or linkedin:
+                raise NeedsYou(f"could not read the options of the question '{f['label'][:80]}' - nothing was guessed")
+            continue
+        if kind == "text" and f.get("combo"):
+            f["linkedin"] = linkedin
+            if not linkedin:
+                # a custom dropdown is a list of fixed answers, exactly like a normal select: read the list,
+                # so the question is asked with its real options and answered by choosing one of them
+                opts = _combo_open(page, f)
+                _combo_close(page, f)
+                if opts:
+                    kind = "select"
+                    f.update(kind="select", options=opts, combo_select=True)
+                elif f.get("shown") and f.get("required"):
+                    unread = True   # a dropdown that shows a value, but its list cannot be read
+        d = answers.decide(f, profile, skills, linkedin)
+        labels = answers.option_labels(f)
+        listed = kind in ("select", "radio", "checkgroup")
+        # Outside LinkedIn an option that is already chosen is the page's own default (the first entry of a
+        # list, a pre-ticked circle) - not something you chose. For a required question it does not count.
+        page_default = listed and not linkedin and bool(f.get("required"))
+        no_options = NeedsYou(f"the list of '{f['label'][:80]}' has no options to choose from yet - choose there yourself")
+        can_choose = any(l.strip() and not re.match(answers.PLACEHOLDER, l, re.I) for l in labels)
+        try:
+            if unread and d is None:
+                # what it shows is the page's own choice, not yours - and there are no options to ask you with
+                raise NeedsYou(f"could not read the list of '{f['label'][:80]}' - choose there yourself")
+            if d is None:
+                has_value = bool(f.get("value")) or (kind == "checkbox" and f.get("checked"))
+                years_q = bool(re.search(r"years?\b|jahre", f["label"], re.I))
+                if not f["label"].strip() or not db.qkey(f["label"]):
+                    if f.get("required") and not has_value:
+                        raise NeedsYou("a required field has no readable label")
+                    continue
+                if has_value and keep_prefilled and not page_default and not (linkedin and years_q):
+                    continue
+                if not f.get("required") and not linkedin:
+                    continue
+                # setting "skip_optional": a question the form does not insist on is left empty instead of asked -
+                # one that calls itself optional, and on LinkedIn every field that is not marked as required
+                if skip_optional and not has_value and (OPTIONAL_RX.search(f["label"]) or not f.get("required")):
+                    continue
+                if kind == "checkgroup" and not f.get("required"):
+                    continue
+                if listed and not can_choose:
+                    raise no_options   # asking would never end: there is nothing you could answer
+                qid = db.ask(f["label"], kind, labels, job_id)
+                pending.append(qid)
+                continue
+            a = d["action"]
+            if a == "text":
+                if linkedin and f.get("value") and re.search(r"phone|telefon|mobil", f["label"], re.I):
+                    continue  # LinkedIn keeps the number without country code next to its own code selector
+                if f.get("value", "").strip() != d["value"].strip():
+                    _fill_text(page, f, d["value"], exact=bool(d.get("bank")))
+                    if f.get("combo") and not linkedin:
+                        now = _shown(page, f)
+                        if unread and not near(now, d["value"]) and not near(now, d["value"].split(",")[0]):
+                            raise NeedsYou(f"could not choose '{d['value'][:60]}' in the list of '{f['label'][:80]}' - choose there yourself")
+                        was_set[f["label"]] = now or d["value"]
+            elif a in ("choose", "choose_index"):
+                only = lambda text: answers.pick(labels, ["^" + re.escape(text.strip()) + "$"])
+                # an answer of YOURS: what you answered for exactly these options comes before your general answer
+                here = db.options_answer(f["label"], labels) if a == "choose" and d.get("bank") else None
+                saved = here
+                i = d["index"] if a == "choose_index" else only(here) if here else answers.pick(labels, d["patterns"])
+                if i is None and not here:
+                    # the rule fits none of these options. Use what YOU answered - and only if it IS one of the options.
+                    here = db.options_answer(f["label"], labels)
+                    saved = here or db.bank_answer(f["label"])
+                    if saved:
+                        i = only(saved)
+                if i is None:
+                    if f.get("value") and keep_prefilled and not saved and not page_default:
+                        continue
+                    if f.get("required") or linkedin:
+                        if here:
+                            raise NeedsYou(f"your answer '{here[:60]}' is not one of the options of '{f['label'][:80]}' - nothing was guessed")
+                        if not can_choose:
+                            raise no_options
+                        if saved:
+                            # The question has an answer, but this form offers other options. Answered before the
+                            # bot knew any options? Then that question is opened again, with the options. Else it
+                            # is asked once more for these options, and your earlier answer stays for the other forms.
+                            qid = db.reask(f["label"], kind, labels, job_id) or db.ask_options(f["label"], kind, labels, job_id)
+                            pending.append(qid)
+                        else:
+                            pending.append(db.ask(f["label"], kind, labels, job_id))
+                    continue
+                if kind == "select":
+                    if f.get("value") == labels[i]:
+                        pass
+                    elif f.get("combo_select"):
+                        _combo_pick(page, f, labels[i])
+                        was_set[f["label"]] = labels[i]
+                    else:
+                        _select_index(page, f, i)
+                else:
+                    _set_choice(page, f["options"][i]["jb"])
+                    if kind == "checkgroup" and not linkedin:
+                        # your answer is this box: one that the page had ticked by itself must not go out with it
+                        for k, o in enumerate(f["options"]):
+                            if k != i and o.get("checked"):
+                                _untick(page, o["jb"])
+            elif a == "check":
+                if not f.get("checked"):
+                    _set_choice(page, f["jb"])
+            elif a == "uncheck":
+                if f.get("checked"):
+                    _untick(page, f["jb"])
+        except (NeedAnswers, NeedsYou):
+            raise
+        except Exception as e:
+            if f.get("required") and not linkedin and d is not None and d["action"] in ("choose", "choose_index"):
+                # a required choice that could not be set would go out with whatever the page had chosen
+                raise NeedsYou(f"could not set '{f['label'][:80]}' - set it yourself ({str(e)[:60]})")
+            notes.append(f"could not fill '{f['label'][:50]}': {str(e)[:80]}")
+    if pending:
+        raise NeedAnswers(sorted(set(pending)))
+    return notes
+
+
+# ---- a code the site e-mails you before it takes the application ("security code", "verification code") ----
+# The bot cannot read your e-mail: it asks for the code on the Dashboard, you type it there, the bot puts it in.
+CODE = db.PerUser(lambda: {"want": "", "value": ""})   # each user's bot waits for its own code
+stop_check = lambda: False   # the runner puts its Stop here
+code_from_mail = lambda site, since: ""   # the runner puts the mailbox reader here (setting "read_mail")
+CODE_WORDS = r"security.?code|verification.?code|confirmation.?code|sicherheits.?code|bestätigungs.?code|verifizierungs.?code|one[- ]time (code|pass)|\botp\b"
+CODE_JS = r"""(words) => { const rx = new RegExp(words, 'i');
+  document.querySelectorAll('[data-jbcode]').forEach(e => e.removeAttribute('data-jbcode'));
+  const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !e.disabled && !e.readOnly; };
+  const ins = [...document.querySelectorAll('input')].filter(e => vis(e) && !/^(hidden|file|checkbox|radio|submit|button|password|email|date)$/.test(e.type));
+  const said = e => { const l = e.labels && e.labels[0] ? e.labels[0].innerText : ''; return [e.id, e.name, e.placeholder, e.getAttribute('aria-label') || '', e.autocomplete || '', l].join(' '); };
+  let hit = ins.filter(e => rx.test(said(e)) || /one-time-code/.test(e.autocomplete || ''));
+  if (!hit.length && rx.test(document.body.innerText || '')) {
+    const ones = ins.filter(e => e.maxLength === 1);   // one box per character, named only by the text above them
+    if (ones.length >= 4) hit = ones; }
+  hit.forEach((e, i) => e.setAttribute('data-jbcode', String(i)));
+  return { n: hit.length, each: hit.length > 1 && hit.every(e => e.maxLength === 1), empty: hit.filter(e => !e.value).length }; }"""
+
+
+def code_step(page):
+    """Is the page asking for a code it e-mailed you? {'n': boxes, 'each': one character per box, 'empty': ...} or None."""
+    try:
+        info = page.evaluate(CODE_JS, CODE_WORDS)
+    except Exception:
+        return None
+    return info if info and info["n"] else None
+
+
+def wait_code(page, what, minutes, status_cb=None):
+    """Wait until you typed the code on the Dashboard. Returns it, '' when you typed it into the page yourself
+    (the boxes are full or gone), or None when the time is over."""
+    CODE.update(want=what[:120], value="")
+    began = time.time()
+    deadline, look = began + max(0.2, float(minutes)) * 60, began + 15
+    try:
+        while time.time() < deadline and not stop_check():
+            if CODE["value"]:
+                return CODE["value"]
+            if time.time() >= look:   # your mailbox, if you let the bot read it: the code is taken from the site's mail
+                look = time.time() + 20
+                found = code_from_mail(what, began - 120)
+                if found:
+                    db.log(f"security code for {what[:60]}: taken from your mailbox")
+                    return found
+            info = code_step(page)
+            if not info or not info["empty"]:
+                return ""
+            if status_cb:
+                status_cb(f"SECURITY CODE: {what[:80]} e-mailed you a code - type it on the Dashboard (the bot waits {int(minutes)} min)")
+            page.wait_for_timeout(2000)
+        return None
+    finally:
+        CODE.update(want="", value="")
+
+
+def type_code(page, code):
+    """Put the code into the boxes code_step() marked. True when they hold it afterwards."""
+    info = code_step(page)
+    if not info:
+        return False
+    boxes = page.locator("[data-jbcode]")
+    if info["each"]:
+        for i, ch in enumerate(code[:info["n"]]):
+            box = page.locator(f'[data-jbcode="{i}"]').first
+            box.click(timeout=4000)
+            box.press_sequentially(ch, delay=60)
+    else:
+        boxes.first.fill(code, timeout=6000)
+    page.wait_for_timeout(500)
+    got = "".join(page.evaluate("() => [...document.querySelectorAll('[data-jbcode]')].sort((a, b) => a.dataset.jbcode - b.dataset.jbcode).map(e => e.value)"))
+    return got.replace(" ", "") == code
+
+
+def wait_captcha(page, minutes, status_cb=None):
+    """Never solves a captcha. Waits for auto-pass or for YOU to solve it in the browser window."""
+    deadline = time.time() + max(0.2, minutes) * 60
+    first = True
+    while True:
+        try:
+            pend = page.evaluate(CAPTCHA_JS)
+        except Exception:
+            pend = []
+        if not pend:
+            return True
+        if time.time() > deadline:
+            return False
+        if first:
+            # give invisible/auto captchas a moment before bothering the user
+            page.wait_for_timeout(8000)
+            first = False
+            continue
+        if status_cb:
+            status_cb(f"CAPTCHA ({', '.join(pend)}) - please solve it in the bot's browser window")
+        page.wait_for_timeout(3000)
+
+
+COOKIE_JS = r"""() => {
+  const REJECT = /^(alle )?(ablehnen|reject( all)?|decline( all)?|deny( all)?|refuse( all)?|nur (notwendige|erforderliche|essenzielle|technisch)\b.*|only (necessary|essential|required)\b.*|(accept|use|allow) (only )?(necessary|essential|required)\b.*|necessary( cookies)? only|essential( cookies)? only|essenzielle\b.*|(alle )?cookies ablehnen.*|continue without (accepting|consent).*|(weiter|fortfahren) ohne\b.*|ohne (einwilligung|zustimmung)\b.*)$/i;
+  const SAVE = /^((auswahl|einstellungen|settings|selection|preferences|choices) )?(speichern|save|bestätigen|confirm)( (auswahl|einstellungen|settings|selection|preferences|my choices|choices))?$/i;
+  const ACCEPT = /^(alle[s]? )?(akzeptieren|accept|zustimmen|agree|allow|erlauben|einverstanden|verstanden|ok(ay)?|got it|i agree|i accept)( all| alle)?( cookies)?$/i;
+  const BOX = /cookie|borlabs|onetrust|usercentrics|didomi|klaro|ccm-|\bcmp\b|gdpr|consent[-_ ]?(banner|manager|dialog|modal|layer|box|bar|popup)/i;
+  const roots = [document];
+  document.querySelectorAll('*').forEach(e => { if (e.shadowRoot) roots.push(e.shadowRoot); });
+  const cands = [];
+  roots.forEach(r => r.querySelectorAll('button, a, [role=button], input[type=button], input[type=submit]').forEach(e => {
+    const b = e.getBoundingClientRect(); if (!b.width || !b.height) return;
+    const t = ((e.innerText || e.value || e.getAttribute('aria-label') || '') + '').replace(/\s+/g, ' ').trim();
+    if (!t || t.length > 60 || e.closest('form[data-jbform]')) return;
+    let inBox = r !== document;
+    for (let p = e; p && p.nodeType === 1 && !inBox; p = p.parentElement) inBox = BOX.test((p.id || '') + ' ' + (typeof p.className === 'string' ? p.className : ''));
+    cands.push({ e, t, inBox }); }));
+  // "no thanks" first; a banner that only offers "save my choice" or "accept" is closed with that - only inside a cookie box
+  const hit = cands.find(c => REJECT.test(c.t)) || cands.find(c => c.inBox && SAVE.test(c.t)) || cands.find(c => c.inBox && ACCEPT.test(c.t));
+  if (!hit) return '';
+  hit.e.click(); return hit.t; }"""
+
+
+def dismiss_cookies(page):
+    """Close the cookie banner so it does not cover the page. True if one was closed."""
+    try:
+        if page.evaluate(COOKIE_JS):
+            page.wait_for_timeout(700)
+            return True
+    except Exception:
+        pass
+    return False

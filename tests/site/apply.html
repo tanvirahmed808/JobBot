@@ -1,0 +1,36 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Apply | Demo GmbH</title></head><body>
+<div id="cookie"><p>Wir nutzen Cookies</p><button onclick="this.parentElement.remove()">Alle akzeptieren</button><button onclick="window.declined=1;this.parentElement.remove()">Ablehnen</button></div>
+<form id="f" onsubmit="event.preventDefault(); go();">
+ <label for="fn">Vorname *</label><input id="fn" name="first_name" required>
+ <label for="ln">Nachname *</label><input id="ln" name="last_name" required>
+ <label for="em">E-Mail *</label><input id="em" type="email" name="email" required>
+ <label for="ph">Telefon</label><input id="ph" type="tel" name="phone">
+ <label for="bd">Geburtsdatum</label><input id="bd" type="date" name="birthday">
+ <label for="sal">Gehaltsvorstellung (brutto/Jahr) *</label><input id="sal" name="salary" required>
+ <label for="av">Verfügbar ab *</label><input id="av" name="available_from" required>
+ <label for="de">Wie gut sind Ihre Deutschkenntnisse? *</label>
+ <select id="de" name="german" required><option value="">Bitte wählen</option><option>Muttersprache</option><option>Fließend (C1-C2)</option><option>Gut (B1-B2)</option><option>Grundkenntnisse (A1-A2)</option></select>
+ <fieldset><legend>Haben Sie eine gültige Arbeitserlaubnis für Deutschland? *</legend>
+   <label><input type="radio" name="permit" value="y"> Ja</label><label><input type="radio" name="permit" value="n"> Nein</label></fieldset>
+ <div class="grp"><p>Sind Sie bereit umzuziehen? *</p>
+   <input type="radio" id="r1" name="relo" value="y" style="opacity:0;position:absolute"><label for="r1">Ja</label>
+   <input type="radio" id="r2" name="relo" value="n" style="opacity:0;position:absolute"><label for="r2">Nein</label></div>
+ <label for="yrs">Wie viele Jahre Erfahrung haben Sie mit C#? *</label><input id="yrs" name="years_csharp" required>
+ <label for="k8">Wie viele Jahre Erfahrung haben Sie mit Kubernetes? *</label><input id="k8" name="years_k8s" required>
+ <label for="team">In welchem Team möchten Sie arbeiten? *</label>
+ <select id="team" name="team" required><option value="">Bitte wählen</option><option>Plattform</option><option>Produkt</option></select>
+ <label for="why">Warum möchten Sie bei uns arbeiten? (optional)</label><textarea id="why" name="why"></textarea>
+ <p>Lebenslauf *</p><input type="file" name="cv" id="cvf" style="display:none"><label for="cvf">Lebenslauf hochladen</label>
+ <p>Anschreiben</p><input type="file" name="cover" id="clf" aria-label="Anschreiben hochladen">
+ <label><input type="checkbox" name="privacy" required> Ich habe die Datenschutzerklärung gelesen und stimme zu. *</label>
+ <label><input type="checkbox" name="pool"> Ja, nehmt mich in den Talent Pool auf und informiert mich über zukünftige Stellen.</label>
+ <button type="submit">Bewerbung absenden</button>
+</form>
+<pre id="out"></pre>
+<script>
+// simulate a site that wipes text fields right after an upload (like Personio does)
+document.getElementById('cvf').addEventListener('change', () => setTimeout(() => { fn.value=''; ln.value=''; }, 1500));
+function go(){ const d = Object.fromEntries(new FormData(f).entries()); d.cv = f.cv.files[0]?.name; d.cover = f.cover.files[0]?.name;
+  d.privacy = f.privacy.checked; d.pool = f.pool.checked; d.declined = !!window.declined;
+  document.body.innerHTML = '<h1>Vielen Dank! Wir haben Ihre Bewerbung erhalten.</h1><pre id="out">'+JSON.stringify(d,null,1)+'</pre>'; }
+</script></body></html>
