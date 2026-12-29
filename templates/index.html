@@ -615,7 +615,7 @@ async function addUrls() { const r = await api("/api/jobs/add", { urls: $("urls"
 async function requeue(status) { await api("/api/jobs/requeue", { status }); loadJobs(); toast("Back in the queue. The bot takes them when it runs."); }
 let toastT = 0;
 function toast(text) { const t = $("toast"); t.textContent = text; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 3200); }
-const NEED_FIND = { captcha: "captcha", code: "security code", account: "account", email: "e-mail only", upload: "upload", list: "list", rejected: "not accepted", noform: "form", other: "" };
+const NEED_FIND = { captcha: "captcha", code: "security code", account: "account", email: "e-mail only", upload: "upload", list: "list", rejected: "not accepted", noform: "form", maybe: "Send was clicked", other: "" };
 function needShow(k) { openJobs("needs_you"); $("jobSearch").value = NEED_FIND[k] || ""; loadJobs(); }
 async function needRetry(b) { if (!confirm(b.dataset.n + " job(s) go back into the queue and the bot tries them again when it runs. Go on?")) return;
   const r = await api("/api/jobs/requeue", { status: "needs_you", kind: b.dataset.k }); toast((r.n || 0) + " job(s) are back in the queue."); refresh(); }
@@ -773,7 +773,7 @@ async function refresh() {
   setHTML($("needs"), ng.length && (S.run || {}).need_panel !== false ? `<div class="panel"><h2>Why ${c.needs_you || 0} job(s) need you</h2>` + ng.map(g =>
     `<div class="nrow"><div class="n">${g.n}</div><div class="t"><b>${esc(g.title)}</b><span>${esc(g.tip)}</span></div>`
     + `<button class="small" data-k="${esc(g.key)}" onclick="needShow(this.dataset.k)">Show</button>`
-    + (["account", "email"].includes(g.key) ? "" : `<button class="small" data-k="${esc(g.key)}" data-n="${g.n}" onclick="needRetry(this)">Try again</button>`) + `</div>`).join("") + `</div>` : "");
+    + (["account", "email", "maybe"].includes(g.key) ? "" : `<button class="small" data-k="${esc(g.key)}" data-n="${g.n}" onclick="needRetry(this)">Try again</button>`) + `</div>`).join("") + `</div>` : "");
   // where the applications went: press one to see them
   setHTML($("places"), (st.applied_places || []).length ? `<span class="hint">Applied where:</span>` + st.applied_places.map(p =>
     `<button class="small" data-place="${esc(p.place)}" onclick="openJobs('applied', false, this.dataset.place)">${esc(p.place === "Company site" ? "Company sites" : p.place)} · ${p.n}</button>`).join("") : "");

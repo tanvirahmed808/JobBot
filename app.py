@@ -433,9 +433,12 @@ def api_state():
 
 # why a job waits for the user, in a few plain groups: (key, what the note says, title, what to do)
 NEED_KINDS = [
+    ("maybe", r"it is probably sent|it may be sent", "Send was clicked, but the site did not say that it took the application",
+     "Do NOT press Try again first. Look at the tab the bot left open and at your e-mail: when a confirmation came, press \"I applied\". Only when nothing arrived, send it again."),
     ("captcha", r"captcha", "Stopped at a captcha", "The form is filled. Open the job and solve the captcha yourself - the bot never solves captchas."),
     ("code", r"security code", "A security code was not typed in time", "Press Try again and type the code the site e-mails you into the box on this Dashboard."),
-    ("account", r"needs an account|asks for a login|account / login", "The site wants an account or a login", "The bot never makes accounts or types passwords. Apply there yourself, then press \"I applied\" on the job."),
+    ("account", r"needs an account|asks for a login|account / login|wants a password|shows the login again|did not take the (login|sign-up)|account there|make the account yourself",
+     "The site wants an account or a login", "Apply there yourself, then press \"I applied\" on the job. (With \"Make accounts for me\" under Settings the bot makes and uses an account per site; passwords you made yourself it never types.)"),
     ("email", r"by e-mail only", "The company takes applications by e-mail only", "There is no form. Write to the address in the job's note yourself."),
     ("upload", r"required upload|CV file not found|did not take", "A file is missing", "The form wants a file the bot does not have - the job's note says which one."),
     ("list", r"could not read|not in the list|not one of the options|could not (set|choose)|no options to choose", "A list on the form could not be answered", "Try again. If it stays, choose the entry yourself in the tab the bot left open."),
@@ -946,6 +949,8 @@ def api_requeue():
     if st not in ("dry_run", "failed", "needs_you"):
         return jsonify(ok=False), 400
     kind = request.get_json(force=True).get("kind")
+    if kind == "maybe":   # these may be sent already: never all at once - one by one, after you looked
+        return jsonify(ok=False, error="Look at each of these jobs first: they may be sent already."), 400
     if kind and st == "needs_you":   # only the jobs that wait for this one reason
         ids = [r["id"] for r in db.q("SELECT id, note FROM jobs WHERE status='needs_you'") if need_kind(r["note"]) == kind]
         for i in ids:
