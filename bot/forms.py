@@ -224,6 +224,11 @@ UPLOAD_STATE_JS = r"""([jb, id, name]) => {
 OPTIONAL_RX = re.compile(r"\boptional\b|\bfreiwillig\w*|\bnot required\b|\bnicht erforderlich\b|\bif applicable\b|\bfalls zutreffend\b|\bif any\b", re.I)
 
 
+# what a page says when something of its own went wrong - never the name of a field
+NOT_A_QUESTION = re.compile(r"^\W*(es ist )?ein (technischer )?fehler (ist )?aufgetreten|^\W*an? (unexpected |technical )?error (has )?occurr?ed|^\W*something went wrong|"
+                            r"^\W*etwas ist schief ?gelaufen|^\W*(oops|hoppla)\b", re.I)
+
+
 class UploadStuck(NeedsYou):
     """The site started to send your CV to its file server and that did not work: the page has to be opened again."""
 
@@ -447,6 +452,10 @@ def _fill_text(page, f, value, exact=False):
                 page.keyboard.type(text, delay=35)
                 found = _suggestions(page, f, 5000)
                 take = next((o for o in found if same(o, text)), None) if exact else (found[0] if found else None)
+                if take is None and found and re.fullmatch(r"\+\d{1,4}", text.strip()):
+                    # a dialling code: "+92" IS "Pakistan (+92)" - when exactly one entry of the list carries that code
+                    code = [o for o in found if re.search(r"(?<![\d+])\+?\s?" + text.strip()[1:] + r"(?!\d)", o) and "+" in o]
+                    take = code[0] if len(code) == 1 else None
                 if found and take is None:
                     page.keyboard.press("Control+A")
                     page.keyboard.press("Delete")
@@ -620,6 +629,12 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
                     continue
                 if listed and not can_choose:
                     raise no_options   # asking would never end: there is nothing you could answer
+                if f.get("input_type") == "password" or re.search(r"^\W*(re-?enter |repeat |confirm |new |choose (a |your )?|create (a |your )?)?(pass ?word|passwort|kennwort)\b", f["label"], re.I):
+                    # a password is never asked on the Dashboard, never kept with the answers and never typed from them
+                    raise NeedsYou("the form wants a password (it makes an account while you apply) - type it yourself in the open tab")
+                if NOT_A_QUESTION.search(f["label"]):
+                    # the box sits next to an error message of the page: that is no question to put to you
+                    raise NeedsYou(f"the page shows an error of its own next to a required field (\"{f['label'][:100]}\") - look at the open tab")
                 qid = db.ask(f["label"], kind, labels, job_id)
                 pending.append(qid)
                 continue
@@ -793,9 +808,9 @@ def wait_captcha(page, minutes, status_cb=None):
 
 
 COOKIE_JS = r"""() => {
-  const REJECT = /^(alle )?(ablehnen|reject( all)?|decline( all)?|deny( all)?|refuse( all)?|nur (notwendige|erforderliche|essenzielle|technisch)\b.*|only (necessary|essential|required)\b.*|(accept|use|allow) (only )?(necessary|essential|required)\b.*|necessary( cookies)? only|essential( cookies)? only|essenzielle\b.*|(alle )?cookies ablehnen.*|continue without (accepting|consent).*|(weiter|fortfahren) ohne\b.*|ohne (einwilligung|zustimmung)\b.*)$/i;
+  const REJECT = /^(alle )?(ablehnen|reject( all)?|decline( all)?|deny( all)?|refuse( all)?|nur (notwendige|erforderliche|essenzielle|technisch)\b.*|only (necessary|essential|required)\b.*|(accept|use|allow) (only )?(necessary|essential|required)\b.*|necessary( cookies)? only|essential( cookies)? only|essen[zt]ielle\b.*|(alle )?cookies ablehnen.*|continue without (accepting|consent).*|(weiter|fortfahren) ohne\b.*|ohne (einwilligung|zustimmung)\b.*)$/i;
   const SAVE = /^((auswahl|einstellungen|settings|selection|preferences|choices) )?(speichern|save|bestätigen|confirm)( (auswahl|einstellungen|settings|selection|preferences|my choices|choices))?$/i;
-  const ACCEPT = /^(alle[s]? )?(akzeptieren|accept|zustimmen|agree|allow|erlauben|einverstanden|verstanden|ok(ay)?|got it|i agree|i accept)( all| alle)?( cookies)?$/i;
+  const ACCEPT = /^(alle[s]? )?(akzeptieren|accept|zustimmen|agree|allow|erlauben|einverstanden|verstanden|ok(ay)?|got it|i agree|i accept)( all| alle)?( cookies)?$|^(alle )?cookies (akzeptieren|zulassen|erlauben|annehmen)$/i;
   const BOX = /cookie|borlabs|onetrust|usercentrics|didomi|klaro|ccm-|\bcmp\b|gdpr|consent[-_ ]?(banner|manager|dialog|modal|layer|box|bar|popup)/i;
   const roots = [document];
   document.querySelectorAll('*').forEach(e => { if (e.shadowRoot) roots.push(e.shadowRoot); });

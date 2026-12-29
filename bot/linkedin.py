@@ -396,8 +396,12 @@ def discover(page, search, status, stop, easy_only=True):
                         continue
                     if kind == "new" and easy_only and not re.search(r"Easy Apply|Einfach bewerben", c.get("text") or ""):
                         continue
-                    if db.add_job(f"https://www.linkedin.com/jobs/view/{c['id']}/", source, c["title"], c["company"], country):
+                    jid = db.add_job(f"https://www.linkedin.com/jobs/view/{c['id']}/", source, c["title"], c["company"], country)
+                    if jid:
                         added += 1
+                        text = c.get("text") or ""
+                        if text:   # what the list says before the job is opened - the bot's own model learns what it is worth
+                            db.x("UPDATE jobs SET badge=? WHERE id=?", ("easy" if re.search(r"Easy Apply|Einfach bewerben", text) else "none", jid))
     return added
 
 def apply(page, job, profile, skills, run, status):

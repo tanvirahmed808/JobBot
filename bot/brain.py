@@ -15,7 +15,7 @@ The algorithm, all of it written here:
     on everything;
   * it tests itself the hard way: five times it is trained on four fifths of the examples and asked about the fifth
     it has not seen;
-  * it tunes itself: at every training it also tries other settings (how fast it learns, how much it forgets) and
+  * it tunes itself: at every third training it also tries other settings (how fast it learns, how much it forgets) and
     keeps them when they do better on that test;
   * it is checked against real life: before every job it writes down what it expects, afterwards it looks whether it
     was right. A model that is wrong in real life is switched off, whatever its test says;
@@ -139,6 +139,8 @@ def job_feats(job, sites=None):
         route = others[max(others)] if others else None
         f.add("x:" + ("unknown" if not route else "easy" if route == "easy" else "external"))
         there = route if route and route.startswith("http") else None
+    if li and (job.get("badge") or (job.get("source") == "linkedin_easy" and "easy")):
+        f.add("e:" + (job.get("badge") or "easy"))   # LinkedIn's own list said "Easy Apply" (or did not) - known before the job is opened
     for kind, u in (("", None if li else url), ("x", there)):
         if not u:
             continue
@@ -249,9 +251,10 @@ def train(model):
     enough = len(rows) >= MIN_EXAMPLES.get(model, 30) and 0 < sum(r[2] for r in rows) < len(rows)
     if enough:
         acc, loss, asked = cross_check(rows, params)
-        # it tunes itself: two other settings are tried at every training, a better one is kept
+        # it tunes itself: at every third training two other settings are tried, a better one is kept
+        # (not at every one: the bot has jobs to do, and the test of one setting is five trainings)
         rnd = data.get("rounds", 0)
-        for other in (GRID[(2 * rnd) % len(GRID)], GRID[(2 * rnd + 1) % len(GRID)]):
+        for other in ((GRID[(2 * rnd // 3) % len(GRID)], GRID[(2 * rnd // 3 + 1) % len(GRID)]) if rnd % 3 == 0 else ()):
             if other == params:
                 continue
             a2, l2, k2 = cross_check(rows, other)
@@ -263,12 +266,13 @@ def train(model):
     live_ok = not (checked >= LIVE_MIN and right / checked < LIVE_PASS)
     ready = bool(enough and asked >= 5 and acc >= PASS and live_ok)
     weights = fit([(f, y, w) for _, f, y, w in rows], params) if rows else {}
-    counts = {}
-    for _, f, _y, _w in real:
+    counts, went = {}, {}
+    for _, f, y, _w in real:
         for x in f:
             counts[x] = counts.get(x, 0) + 1
+            went[x] = went.get(x, 0) + y
     data = {"weights": weights, "ready": ready, "rounds": data.get("rounds", 0) + 1, "seen": len(rows), "params": params, "acc": acc, "loss": loss,
-            "asked": asked, "n": n, "pos": pos, "counts": counts, "trained": time.time(), "live_ok": live_ok}
+            "asked": asked, "n": n, "pos": pos, "counts": counts, "went": went, "trained": time.time(), "live_ok": live_ok}
     db.x("INSERT OR REPLACE INTO brain_models(model,data) VALUES(?,?)", (model, json.dumps(data)))
     _cache[model] = data
     if note:
@@ -302,9 +306,9 @@ def _seed():
                  ("seed:" + t, json.dumps(button_feats(t)), label, now))
 
 
-def learn(model, key, feats, label, quiet=False):
+def learn(model, key, feats, label, quiet=False, ts=None, w=1.0):
     """One more thing that happened. The model takes a step at once; every few examples it is trained again in full.
-    quiet: only put it with the examples (many at once - the caller trains afterwards)."""
+    quiet: only put it with the examples (many at once - the caller trains afterwards). ts: when it happened (default: now)."""
     if not _ok() or not feats:
         return
     key, label = str(key)[:200], int(bool(label))
@@ -312,12 +316,12 @@ def learn(model, key, feats, label, quiet=False):
     if pred:   # what the model expected of this one: was it right?
         db.x("UPDATE brain_preds SET hit=? WHERE model=? AND key=?", (int((pred[0]["p"] >= 0.5) == bool(label)), model, key))
         db.x("DELETE FROM brain_preds WHERE model=? AND ts < ?", (model, time.time() - 120 * 86400))
-    old = db.q("SELECT label, feats FROM brain_examples WHERE model=? AND key=?", (model, key))
+    old = db.q("SELECT label, feats, w FROM brain_examples WHERE model=? AND key=?", (model, key))
     if old and old[0]["label"] == label:
-        if old[0]["feats"] != json.dumps(feats):   # more is known about it now (where the jobs of this company go)
-            db.x("UPDATE brain_examples SET feats=? WHERE model=? AND key=?", (json.dumps(feats), model, key))
+        if old[0]["feats"] != json.dumps(feats) or abs((old[0]["w"] or 1.0) - w) > 1e-6:   # more is known about it now
+            db.x("UPDATE brain_examples SET feats=?, w=? WHERE model=? AND key=?", (json.dumps(feats), w, model, key))
         return
-    db.x("INSERT OR REPLACE INTO brain_examples(model,key,feats,label,ts,w) VALUES(?,?,?,?,?,1)", (model, key, json.dumps(feats), label, time.time()))
+    db.x("INSERT OR REPLACE INTO brain_examples(model,key,feats,label,ts,w) VALUES(?,?,?,?,?,?)", (model, key, json.dumps(feats), label, float(ts or time.time()), w))
     if quiet:
         return
     data = _data(model)
@@ -344,26 +348,38 @@ def expect(model, key, feats):
     return p
 
 
+CURABLE, CURABLE_W = r"no application form|could not find the application form|no submit button found", 0.5
+NOT_THE_SITE = r"net::ERR|ERR_[A-Z_]{4,}|Page\.goto|Timeout \d+ ?ms|Target (page|closed)|browser has been closed|connection (was )?(reset|refused|closed)"
+
+
 def learn_jobs():
     """Every job the bot worked on is an example: sent = it works there, "needs you" / failed = it does not.
     Called every round, so nothing that happened is missed - also what happened before this model existed."""
     if not _ok():
         return
-    known = {r["key"]: (r["label"], r["feats"]) for r in db.q("SELECT key, label, feats FROM brain_examples WHERE model='job'")}
-    sites, todo = site_map(), []
-    for j in db.q("SELECT id, url, source, title, company, status, note FROM jobs WHERE status IN ('applied','needs_you','failed')"):
+    known = {r["key"]: (r["label"], r["feats"], r["w"] or 1.0) for r in db.q("SELECT key, label, feats, w FROM brain_examples WHERE model='job'")}
+    sites, todo, still = site_map(), [], set()
+    for j in db.q("SELECT id, url, source, title, company, status, note, updated, badge FROM jobs WHERE status IN ('applied','needs_you','failed')"):
         note = j["note"] or ""
         if j["status"] == "applied" and re.search(r"marked|by you|open tab|earlier", note, re.I):
             continue   # you sent it, not the bot: that says nothing about what the bot can do
-        if j["status"] != "applied" and re.search(r"internet|did not answer|too slow|window was closed|file for|e-mailed you a security code", note, re.I):
+        if j["status"] != "applied" and re.search(r"internet|did not answer|too slow|window was closed|file for|e-mailed you a security code|" + NOT_THE_SITE, note, re.I):
             continue   # the connection or something of yours that is missing, not the site
+        still.add(str(j["id"]))
         y, f = int(j["status"] == "applied"), job_feats(dict(j), sites)
-        if known.get(str(j["id"])) != (y, json.dumps(f)):
-            todo.append((j["id"], f, y, known.get(str(j["id"]), (None,))[0] != y))
+        # "no form found" is the one failure the bot works on getting rid of (it learns buttons, from itself and from you,
+        # and newer versions open more kinds of pages): it says less about the site than a login wall or a captcha does
+        wt = CURABLE_W if not y and re.search(CURABLE, note, re.I) else 1.0
+        if known.get(str(j["id"])) != (y, json.dumps(f), wt):
+            todo.append((j["id"], f, y, known.get(str(j["id"]), (None,))[0] != y, j["updated"], wt))
     fresh = sum(1 for t in todo if t[3])
-    for jid, f, y, _new in todo:
-        learn("job", jid, f, y, quiet=fresh > 5)   # a whole history at once: put in first, trained once
-    if fresh > 5:
+    for jid, f, y, _new, when, wt in todo:
+        learn("job", jid, f, y, quiet=fresh > 5, ts=when, w=wt)   # a whole history at once: put in first, trained once
+    # a job that is in the queue again (the bot learned the site, or you answered): its old result stands no longer
+    gone = [k for k in known if k not in still]
+    for k in gone:
+        db.x("DELETE FROM brain_examples WHERE model='job' AND key=?", (k,))
+    if fresh > 5 or len(gone) > 2 or len(todo) - fresh > 20:   # also when much of what is known changed its weight
         train("job")
     # what the model expected of a job that was tried again and ended the same way
     for pr in db.q("SELECT key, p FROM brain_preds WHERE model='job' AND hit IS NULL"):
@@ -375,6 +391,46 @@ def learn_jobs():
 def chance(job, sites=None):
     """The chance (0-1) that this job goes through by itself, or None while the model is not in use."""
     return score("job", job_feats(dict(job), site_map() if sites is None else sites))
+
+
+def why(job, sites=None):
+    """In plain words: what the chance of this job rests on - the thing the model knows that weighs most."""
+    d = _data("job")
+    if not d.get("ready"):
+        return ""
+    f = job_feats(dict(job), site_map() if sites is None else sites)
+    w, counts, went = d["weights"], d.get("counts", {}), d.get("went", {})
+    known = [x for x in f if counts.get(x) and x[:2] != "s:"]
+    if not known:
+        return "nothing is known about this company or site yet"
+    x = max(known, key=lambda k: abs(w.get(k, 0.0)))
+    n, ok = counts[x], went.get(x, 0)
+    name = x.split(":", 1)[1]
+    if x == "x:easy":
+        return "this company took LinkedIn Easy Apply before"
+    if x == "e:easy":
+        return f"LinkedIn's list says Easy Apply: {ok} of {n} of those went through"
+    if x == "e:none":
+        return f"LinkedIn's list shows no Easy Apply for it: {ok} of {n} of those went through"
+    if x == "x:unknown":
+        return f"LinkedIn jobs of companies the bot has not seen: {ok} of {n} went through"
+    if x == "x:external":
+        return f"LinkedIn jobs that lead to a company's own site: {ok} of {n} went through"
+    what = {"c": f"this company ({name})", "h": f"this site ({name})", "d": f"sites of {name}", "a": f"sites of the kind \"{name}\"",
+            "xh": f"this company's site ({name})", "xd": f"sites of {name}", "xa": f"company sites of the kind \"{name}\""}.get(x.split(":")[0], name)
+    return f"{what}: {ok} of {n} went through"
+
+
+def trend(days=7):
+    """Is the bot getting better? Of the jobs it tried, how many went through by themselves: the last days against the
+    days before. {"now": (sent, tried), "before": (sent, tried)}"""
+    now, out = time.time(), {}
+    for name, a, b in (("now", now - days * 86400, now), ("before", now - 2 * days * 86400, now - days * 86400)):
+        r = db.q("""SELECT SUM(status='applied') s, COUNT(*) n FROM jobs WHERE status IN ('applied','needs_you','failed')
+                    AND COALESCE(applied_at, updated) >= ? AND COALESCE(applied_at, updated) < ?
+                    AND NOT (status='applied' AND (IFNULL(note,'') LIKE '%marked%' OR IFNULL(note,'') LIKE '%by you%' OR IFNULL(note,'') LIKE '%open tab%'))""", (a, b))[0]
+        out[name] = (r["s"] or 0, r["n"] or 0)
+    return out
 
 
 def best_job(jobs):

@@ -620,7 +620,9 @@ LEARN_JS = r"""
     const t = txt(e).replace(/[\s!.›»→>]+$/, '').replace(/^[\s›»→>]+/, '');
     if (t && t.length <= 60) tell({ t: 'click', text: t, form: !!form(), host: location.hostname.replace(/^www\./, '') });
   }, true);
-  const SECRET = /pass|pwd|otp|code|captcha|card|iban|cvv|cvc|ssn|token|secret|pin\b/i;
+  const SECRET = /pass|pwd|kennwort|zugang|credential|\bpw\b|otp|code|digit|ziffer|verif|\btan\b|captcha|card|iban|cvv|cvc|ssn|token|secret|pin\b/i;
+  const wasPw = new WeakSet();   // a password box stays one when "show password" turns it into a text box
+  document.addEventListener('focusin', ev => { const e = ev.target; if (e && e.tagName === 'INPUT' && (e.type || '').toLowerCase() === 'password') wasPw.add(e); }, true);
   const label = e => { let t = '';
     if (e.id) t = txt(document.querySelector('label[for="' + CSS.escape(e.id) + '"]'));
     if (!t) t = (e.getAttribute('aria-labelledby') || '').split(/\s+/).map(i => txt(document.getElementById(i))).filter(Boolean).join(' ');
@@ -634,7 +636,8 @@ LEARN_JS = r"""
     if (!ev.isTrusted || !e || !/^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName)) return;
     const type = (e.type || '').toLowerCase();
     if (/^(password|file|hidden|checkbox|email|tel|submit|button)$/.test(type)) return;
-    if (SECRET.test([e.name, e.id, e.autocomplete, e.placeholder].join(' '))) return;
+    if (wasPw.has(e) || SECRET.test([e.name, e.id, e.autocomplete, e.placeholder, e.getAttribute('aria-label') || ''].join(' '))) return;
+    if (e.tagName === 'INPUT' && ((e.inputMode || '') === 'numeric' || e.maxLength === 1) && e.maxLength > 0 && e.maxLength <= 8) return;   // a one-time code
     let q, a, kind = 'text', options = [];
     if (type === 'radio') { if (!e.checked) return; q = group(e); a = txt(document.querySelector('label[for="' + CSS.escape(e.id || '-') + '"]')) || txt(e.closest('label')) || e.value; kind = 'radio';
       options = [...document.getElementsByName(e.name)].map(r => txt(document.querySelector('label[for="' + CSS.escape(r.id || '-') + '"]')) || txt(r.closest('label')) || r.value); }
@@ -698,7 +701,11 @@ def _watch_tab(tab, job):
         had = ats.has_form(forms.extract(tab))
     except Exception:
         had = False
-    _watch[tab] = {"job": job["id"], "form": had, "clicks": [], "typed": {}, "done": ats.is_success(tab), "opened": False}
+    try:
+        body = re.sub(r"\s+", " ", tab.evaluate("() => document.body.innerText.slice(0, 20000)") or "").lower()
+    except Exception:
+        body = ""
+    _watch[tab] = {"job": job["id"], "form": had, "clicks": [], "typed": {}, "done": ats.is_success(tab), "opened": False, "body": body}
 
 
 def learn_from_tabs(run):
@@ -720,23 +727,30 @@ def learn_from_tabs(run):
                 w["opened"] = True
                 text, _, site = first[-1]
                 if run.get("own_model", True):
-                    brain.learn("button", text.lower(), brain.button_feats(text), 1)
-                if site and "linkedin." not in site and db.remember(site, "open", text):
+                    brain.learn("button", site + "|" + text.lower(), brain.button_feats(text), 1)
+                # kept for you only (share=False): a button you pressed can carry your name ("Continue as ...")
+                if site and "linkedin." not in site and db.remember(site, "open", text, share=False):
                     db.log(f"LEARNED from you: on {site} the form opens with \"{text}\" - the bot presses it itself from now on")
                     db.improved(f"learned from you: on {site} the form opens with \"{text}\" - pressed by the bot from now on", w["job"])
                     n = db.retry_site(site, skip={v["job"] for v in _watch.values()})   # not the ones you are busy with
                     if n:
-                        db.log(f"{n} earlier job(s) on {site} that had no form are tried again")
+                        db.log(f"{n} earlier job(s) on {site} wait for you because no form was found - the bot can open it now: \"Try again\" on the Dashboard")
             if not w["done"] and db.q("SELECT 1 FROM jobs WHERE id=? AND status='applied'", (w["job"],)):
                 # you pressed "I applied" for the job of this tab. If you sent it here and the form is gone, the page now
                 # shows this site's own words for "sent": the bot did not know them - it does now
                 w["done"] = True
-                if w["clicks"] and not ats.has_form(forms.extract(tab)) and not tab.locator("input[type=password]").count():
+                # only when you pressed something ON THE FORM in this tab, the form is gone now, and the words were not on the
+                # page when the tab was left for you (else it is the page's usual headline, not a confirmation)
+                if any(c[1] for c in w["clicks"]) and not ats.has_form(forms.extract(tab)) and not tab.locator("input[type=password]").count():
                     said, site = (tab.evaluate(ats.HEADLINE_JS) or "").strip(), db.host(tab.url)
-                    if len(said) >= 12 and "linkedin." not in site and db.remember(site, "success", said):
+                    fresh = re.sub(r"\s+", " ", said).lower() not in (w.get("body") or "")
+                    if len(said) >= 12 and fresh and "linkedin." not in site and db.remember(site, "success", said):
                         db.log(f"LEARNED from you: on {site} the page says \"{said[:80]}\" when an application went out - the bot knows it from now on")
                         db.improved(f"learned from you: on {site} \"{said[:100]}\" means the application went out - recognised by the bot from now on", w["job"])
-            if w["clicks"] and not w["done"] and ats.is_success(tab):
+            # marked as applied by the bot only when you pressed something on the application form in this tab, the form is
+            # gone and the site confirms - "Thank you for registering" after a sign-up is no application
+            if (any(c[1] for c in w["clicks"]) and not w["done"] and ats.is_success(tab) and not ats.has_form(forms.extract(tab))
+                    and not tab.locator("input[type=password]").count()):
                 w["done"] = True
                 if db.q("SELECT 1 FROM jobs WHERE id=? AND status='needs_you'", (w["job"],)):
                     db.set_job(w["job"], status="applied", note="you finished it in the open tab - the bot saw the site confirm it")

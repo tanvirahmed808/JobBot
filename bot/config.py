@@ -80,6 +80,7 @@ DEFAULT_RUN = {
     "notify_to": "",              # where the mails go (empty = to smtp_user)
     "notify_summary_hour": 20,    # the hour of the daily summary (0-23; -1 = no summary)
     "watchdog_minutes": 15,       # the bot did nothing for this long: its browser is closed and opened again (0 = never)
+    "make_accounts": False,       # a site that only takes applications with an account: the bot makes ONE for you there (your name and e-mail, a password of its own) and logs in with it. OFF unless you switch it on
     "own_model": True,            # the bot's own small model: trains itself on every result, takes the jobs most likely to go through first and picks the likeliest Apply button
     "self_learn": True,           # no Apply button found by the rules: the bot tries the other buttons that look like one, and remembers per site what worked
     "learn_from_me": True,        # in a tab left open for you: the bot notes the button you press and the answers you type (never passwords), and does it itself next time
@@ -187,6 +188,24 @@ def _country_key(name):
     return low
 
 
+def country_of(place):
+    """The country key of a job's place: "Germany", "Berlin, Germany" and "München, Bayern, Deutschland" are all germany."""
+    from . import answers
+    key = _country_key(place)
+    known = {names[0]: names for names in answers.COUNTRIES}
+    if key in known or not key:
+        return key
+    parts = [x.strip() for x in re.split(r"[,/|()\-]| - ", key) if x.strip()]
+    for part in reversed(parts):  # the country is usually written last
+        k = _country_key(part)
+        if k in known:
+            return k
+    for first, names in known.items():  # anywhere in the text, as whole words; short ones like "us" only as a part of their own
+        if any(len(n) > 3 and re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", key) for n in names):
+            return first
+    return key
+
+
 def country_cvs():
     """{country key: {"country": name as you wrote it, "path": file}} - only entries whose file is still there."""
     saved = db.get_setting("country_cvs") or {}
@@ -195,7 +214,7 @@ def country_cvs():
 
 def cv_for(job, profile):
     """The profile to apply with: for a job in a country that has a CV of its own, that CV. Else the profile as it is."""
-    hit = country_cvs().get(_country_key((job or {}).get("location")))
+    hit = country_cvs().get(country_of((job or {}).get("location")))
     if not hit or not (job or {}).get("location"):
         return profile
     return dict(profile, cv_path=hit["path"], _cv_country=hit["country"])

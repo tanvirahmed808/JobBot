@@ -311,7 +311,7 @@ COUNTRIES = [["germany", "deutschland"], ["austria", "österreich"], ["switzerla
              ["united states", "usa", "us", "u.s.", "u.s.a.", "united states of america", "america", "vereinigte staaten"],
              ["canada", "kanada"], ["australia", "australien"], ["india", "indien"], ["pakistan"], ["bangladesh", "bangladesch"],
              ["china"], ["japan"], ["singapore", "singapur"], ["united arab emirates", "uae", "vereinigte arabische emirate"],
-             ["saudi arabia", "saudi-arabien"], ["egypt", "ägypten"], ["south africa", "südafrika"], ["brazil", "brasilien"],
+             ["saudi arabia", "saudi-arabien", "ksa", "kingdom of saudi arabia"], ["egypt", "ägypten"], ["south africa", "südafrika"], ["brazil", "brasilien"],
              ["mexico", "mexiko"]]
 CITIES = [["munich", "münchen"], ["cologne", "köln"], ["nuremberg", "nürnberg"], ["vienna", "wien"], ["zurich", "zürich"],
           ["geneva", "genf"], ["berlin"], ["hamburg"], ["frankfurt", "frankfurt am main"], ["stuttgart"], ["düsseldorf", "dusseldorf"],
@@ -672,6 +672,12 @@ def profile_key(text):
     return None
 
 
+# "Which position are you applying for?" - the title of the job the bot is applying to
+APPLYING_FOR = r"(which|what) (position|job|role|vacancy)\b.{0,30}(apply|applying|interested)|(position|job|role|vacancy) (you are |you're )?applying for|" \
+               r"(auf|für) welche (stelle|position)\b|welche (stelle|position)\b.{0,30}bew[ei]rb|stelle,? auf die (du|sie) (dich|sich) bew|" \
+               r"(für|in) welche (stelle|position)\b.{0,30}interessier|^(position|job|stelle) applied for$"
+
+
 def decide(field, profile, skills, linkedin=False):
     """Return a decision dict, or None if the bot does not know (-> ask the user)."""
     p = profile
@@ -853,6 +859,8 @@ def decide(field, profile, skills, linkedin=False):
             t = p.get("current_employer")   # YOUR current / most recent employer; empty in the profile = the bot asks
         elif re.fullmatch(OWN_TITLE, ql.strip(" ?:*.")):
             t = p.get("current_title")
+        elif re.search(APPLYING_FOR, ql):
+            t = p.get("_job_title")   # the job this form is for: known, not guessed (empty = the bot asks)
         elif not mine:
             t = None
         elif itype == "email" or re.search(r"e-?mail", ql):

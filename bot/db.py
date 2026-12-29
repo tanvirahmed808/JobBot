@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS site_memory (host TEXT, key TEXT, value TEXT, hits IN
 USERS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE,
   name TEXT, pass_hash TEXT, created REAL);
+CREATE TABLE IF NOT EXISTS shared_memory (host TEXT, key TEXT, value TEXT, hits INTEGER DEFAULT 1, updated REAL, PRIMARY KEY(host, key));
 """
 # added later: role 'admin' | 'user'; disabled 1 = may not log in; pw_changed = every older login is thrown out;
 # reset_hash / reset_until = one password-reset link (only its hash is stored)
@@ -223,6 +224,8 @@ def init():
             c.execute("ALTER TABLE jobs ADD COLUMN site TEXT DEFAULT ''")
         if "score" not in cols:       # how many % of the skills the job names are yours (only when you set a minimum)
             c.execute("ALTER TABLE jobs ADD COLUMN score INTEGER")
+        if "badge" not in cols:       # what LinkedIn's search list said about the job: 'easy' (Easy Apply) or 'none'
+            c.execute("ALTER TABLE jobs ADD COLUMN badge TEXT")
         if "outcome" not in cols:     # what came back: interview, rejected, offer ('' = nothing yet)
             c.execute("ALTER TABLE jobs ADD COLUMN outcome TEXT DEFAULT ''")
         # An application without its day (sent by the older version) gets the day of its last change.
@@ -315,7 +318,7 @@ def improvements(limit=40):
                                   LEFT JOIN jobs j ON j.id=i.job_id ORDER BY i.id DESC LIMIT ?""", (limit,))]
 
 
-def remember(site, key, value):
+def remember(site, key, value, share=True):
     """What the bot learned about one site (which button opens its form, why it never works): kept for the next job there.
     Returns True when this is new or changed."""
     site, value = host(site) if "/" in (site or "") else (site or ""), (value or "")[:300]
@@ -326,22 +329,62 @@ def remember(site, key, value):
         x("UPDATE site_memory SET hits=hits+1, updated=? WHERE host=? AND key=?", (time.time(), site, key))
         return False
     x("INSERT OR REPLACE INTO site_memory(host,key,value,hits,updated) VALUES(?,?,?,1,?)", (site, key, value, time.time()))
+    if share:
+        _share(site, key, value)
     return True
 
 
+# What one user's bot finds out about a SITE helps every user on this server: which button opens a site's form and
+# which one sends it. Only that - nothing a user typed, no answer, no account, and not the site's "thank you" words
+# (they can carry a name).
+SHARED_KEYS = ("open", "send")
+
+
+def _share(site, key, value):
+    if key not in SHARED_KEYS:
+        return
+    try:
+        with _lock, _users() as c:
+            c.execute("INSERT INTO shared_memory(host,key,value,hits,updated) VALUES(?,?,?,1,?) ON CONFLICT(host,key) DO UPDATE SET "
+                      "hits=CASE WHEN value=excluded.value THEN hits+1 ELSE 1 END, value=excluded.value, updated=excluded.updated",
+                      (site, key, value, time.time()))
+    except Exception:
+        pass
+
+
 def recall(site, key):
-    """(value, how often it was seen) of what the bot learned about a site, else (None, 0)."""
+    """(value, how often it was seen) of what the bot learned about a site, else (None, 0). What this user's bot has
+    not seen yet but another user's bot on this server has is used too (counted 0: not seen by this one)."""
     site = host(site) if "/" in (site or "") else (site or "")
     r = q("SELECT value, hits FROM site_memory WHERE host=? AND key=?", (site, key)) if site else []
-    return (r[0]["value"], r[0]["hits"]) if r else (None, 0)
+    if r:
+        return r[0]["value"], r[0]["hits"]
+    if site and key in SHARED_KEYS:
+        try:
+            with _lock, _users() as c:
+                s = c.execute("SELECT value FROM shared_memory WHERE host=? AND key=?", (site, key)).fetchone()
+            if s:
+                return s["value"], 0
+        except Exception:
+            pass
+    return None, 0
 
 
 def forget(site, key=None):
+    """It does not work any more (the site changed): gone for this user and from what the users share."""
     site = host(site) if "/" in (site or "") else (site or "")
     if key:
         x("DELETE FROM site_memory WHERE host=? AND key=?", (site, key))
     else:
         x("DELETE FROM site_memory WHERE host=?", (site,))
+    try:
+        with _lock, _users() as c:
+            if key:
+                c.execute("DELETE FROM shared_memory WHERE host=? AND key=?", (site, key))
+            else:
+                c.execute("DELETE FROM shared_memory WHERE host=?", (site,))
+    except Exception:
+        pass
 
 
 def learned(limit=30):
@@ -352,15 +395,15 @@ NO_FORM_NOTE = "no application form or Apply button found"
 
 
 def retry_site(site, skip=()):
-    """The bot learned how to open the form of a site: the jobs there that waited for you only because
-    no form was found are tried again - not the ones in "skip" (their page is open for you right now). Returns how many."""
+    """The bot learned how to open the form of a site: how many jobs there wait for you only because no form was
+    found (not the ones in "skip": their page is open for you right now). They are NOT put back in the queue by the
+    bot - a job that needs you is never retried by itself; "Try again" on the Dashboard does it when you say so."""
     site = host(site) if "/" in (site or "") else (site or "")
     n = 0
     for j in q("SELECT id, url FROM jobs WHERE status='needs_you' AND (note LIKE ? OR note LIKE ?)",
                (NO_FORM_NOTE + "%", "could not find the application form%")):
         if host(j["url"]) == site and j["id"] not in skip:
-            set_job(j["id"], "new", "re-queued: the bot learned how to open the form on this site")
-            n += 1
+            n += 1   # counted only, never put back by itself: you may have sent one of them by hand meanwhile
     return n
 
 

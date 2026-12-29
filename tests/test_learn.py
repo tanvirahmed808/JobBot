@@ -52,7 +52,8 @@ with sync_playwright() as p:
     check("... without pressing LinkedIn, Login or the job alert", hit == ["x"], hit)
     check("... and remembers it for this site", db.recall("a.example.com", "open")[0] == "Werde Teil des Teams - jetzt mitmachen", db.learned())
     st = {r["id"]: r["status"] for r in db.q("SELECT id, status FROM jobs")}
-    check("earlier jobs of that site without a form are tried again, other sites are left alone", st[j1] == "new" and st[j2] == "needs_you", st)
+    check("earlier jobs of that site are NOT sent again by the bot itself (you may have sent them by hand) - it says they can be tried again",
+          st[j1] == "needs_you" and st[j2] == "needs_you" and any("Try again" in i["text"] and "a.example.com" in i["text"] for i in db.improvements()), st)
     pg.goto("https://a.example.com/job/2"); ats.find_form(pg, run)
     check("the next job there: the learned button again, counted", db.recall("a.example.com", "open")[1] >= 2, db.learned())
     pg.goto("https://c.example.com/job/1")
@@ -68,6 +69,20 @@ with sync_playwright() as p:
         res = f"{type(e).__name__}: {e}"
     check("a whole application: the form is found and filled instead of 'no Apply button found'",
           "no application form" not in str(res) and "could not find" not in str(res) and db.recall("a.example.com", "open")[0], res)
+    # a form inside a frame (the applicant system of the company, built into its page)
+    pages["frame.example.com"] = "<html><body><h1>Developer</h1><iframe src='https://consent.cookiebot.example/x' width=10 height=10></iframe><iframe src='https://boards.ats.example/embed/job_app?for=acme' width=600 height=400></iframe></body></html>"
+    pages["boards.ats.example"] = "<html><body><form><label for=e>E-Mail</label><input id=e type=email><input name=n><input type=file name=cv><button type=submit>Submit application</button></form></body></html>"
+    pages["consent.cookiebot.example"] = "<html><body><form><input type=email><button>Accept</button></form></body></html>"
+    pg.goto("https://frame.example.com/job/1"); pg.wait_for_timeout(600)
+    check("the page itself shows no form, the form is in a frame: its own address is found (not the cookie frame)",
+          not ats.has_form(forms.extract(pg)) and ats.framed_form(pg) == "https://boards.ats.example/embed/job_app?for=acme", ats.framed_form(pg))
+    fj = db.x("INSERT INTO jobs(url,title,status,note,created,updated) VALUES(?,?,?,?,0,0)", ("https://frame.example.com/job/1", "Dev", "new", ""))
+    try:
+        res = ats.apply(pg, {"id": fj, "url": "https://frame.example.com/job/1", "title": "Dev", "note": ""}, config.get("profile"), config.get("skills"), dict(run, dry_run=True), lambda t: None)
+    except Exception as e:
+        res = f"{type(e).__name__}: {e}"
+    check("a whole application there: the form in the frame is opened and filled", "no application form" not in str(res) and "boards.ats.example" in pg.url, res)
+
     # ---- from you ----
     job = db.x("INSERT INTO jobs(url,title,status,note,created,updated) VALUES(?,?,?,?,0,0)", ("https://b.example.com/job/1", "B job", "needs_you", db.NO_FORM_NOTE))
     waits = db.x("INSERT INTO jobs(url,title,status,note,created,updated) VALUES(?,?,?,?,0,0)", ("https://z.example.com/job/1", "Waits", "needs_answer", ""))
@@ -110,13 +125,96 @@ with sync_playwright() as p:
     check("you press 'I applied': the bot learns this site's words for 'sent'", db.recall("d.example.com", "success")[0] == "Geschafft - deine Unterlagen sind jetzt bei uns" and ats.is_success(pg), db.learned())
     pg.goto("https://d.example.com/job/2")
     check("... and does not see them where they are not", not ats.is_success(pg))
+    # a Send button in words no fixed rule knows
+    def form_page(buttons):
+        return "<html><body><form><label for=e>E-Mail</label><input id=e type=email><input type=file name=cv><input name=n>" + buttons + "</form><button type=submit>Outside</button></body></html>"
+    pg.set_content(form_page("<button type=button>Datei hochladen</button><button type=submit>Ab die Post</button><button type=submit>Abbrechen</button>"))
+    check("the fixed wordings do not know this Send button", not pg.evaluate(ats.BUTTONS_JS)["submit"])
+    alt = pg.evaluate(ats.SEND_JS, None)
+    check("the one submit button of the form itself is taken - not Cancel, not Upload, not a button outside the form", alt and alt["text"] == "Ab die Post", alt)
+    pg.set_content(form_page("<button type=submit>Ab die Post</button><button type=submit>Und los</button>"))
+    check("two of them and nothing learned: the bot does not choose", pg.evaluate(ats.SEND_JS, None) is None)
+    check("... with the wording learned for this site it does", (pg.evaluate(ats.SEND_JS, "und los") or {}).get("text") == "Und los")
+    pg.set_content("<html><body><form><input name=q><button type=submit>Finden</button></form></body></html>")
+    check("a form without an e-mail field (a search box) is never sent", pg.evaluate(ats.SEND_JS, None) is None)
     off = dict(run, learn_from_me=False)
+    # ---- never "applied" without an application, never a second Send, never the wrong button ----
+    pages["reg.example.com"] = """<html><body><h1>Create your account</h1><button onclick="document.body.innerHTML='<h1>Thank you for registering</h1>'">Register now</button></body></html>"""
+    rj = db.x("INSERT INTO jobs(url,title,status,note,created,updated) VALUES(?,?,?,?,0,0)", ("https://reg.example.com/job/1", "Reg", "needs_you", "this site needs an account"))
+    pg.goto("https://reg.example.com/job/1"); runner._watch_tab(pg, {"id": rj}); pg.click("text=Register now"); pg.wait_for_timeout(200); runner.learn_from_tabs(run)
+    check("you only registered in the open tab (\"Thank you for registering\"): the job is NOT marked as applied",
+          db.q("SELECT status FROM jobs WHERE id=?", (rj,))[0]["status"] == "needs_you")
+    pages["head.example.com"] = """<html><body><h1>Karriere bei der ACME Gruppe</h1><button onclick="1">Mehr erfahren</button></body></html>"""
+    hj = db.x("INSERT INTO jobs(url,title,status,note,created,updated) VALUES(?,?,?,?,0,0)", ("https://head.example.com/job/1", "Head", "needs_you", "x"))
+    pg.goto("https://head.example.com/job/1"); runner._watch_tab(pg, {"id": hj}); pg.click("text=Mehr erfahren"); pg.wait_for_timeout(200)
+    db.set_job(hj, "applied", "marked by you"); runner.learn_from_tabs(run)
+    check("you applied somewhere else and pressed \"I applied\": the headline of the page left open is not learned as this site's \"sent\" words",
+          not db.recall("head.example.com", "success")[0], db.recall("head.example.com", "success"))
+    pages["thx.example.com"] = """<html><body><h1>Customer Success Manager</h1><p>Vielen Dank für dein Interesse an uns!</p><form id=f><label for=n>Name</label><input id=n>
+      <label for=e>E-Mail</label><input id=e type=email><input type=file name=cv><button type=submit>Bewerbung absenden</button></form></body></html>"""
+    pg.goto("https://thx.example.com/job/customer-success-manager")
+    was = ats.is_success(pg)
+    check("a form page that says \"Vielen Dank\" from the start: Send is not taken as confirmed while the form is still there",
+          was and not ats.sent(pg, was) and (pg.evaluate("() => document.getElementById('f').remove()") or True) and ats.sent(pg, was))
+    pages["nl.example.com"] = """<html><body><h1>Job</h1><form><input type=email name=mail><button type=submit>Los gehts</button></form></body></html>"""
+    pg.goto("https://nl.example.com/job/1")
+    check("the Send fallback never presses the one button of a newsletter box", pg.evaluate(ats.SEND_JS, None) is None)
+    pages["pw.example.com"] = """<html><body><form><label for=n>Name</label><input id=n required><label for=e>E-Mail</label><input id=e type=email required>
+      <label for=p>Password</label><input id=p type=password required><button type=submit>Send</button></form></body></html>"""
+    pg.goto("https://pw.example.com/job/1")
+    try:
+        forms.fill(pg, hj, config.get("profile"), [])
+        r_pw = "filled"
+    except Exception as e:
+        r_pw = type(e).__name__ + ": " + str(e)
+    check("a password box on an application form is never asked as a question and never answered from the bank",
+          r_pw.startswith("NeedsYou") and "password" in r_pw and not db.q("SELECT 1 FROM questions WHERE text LIKE '%assword%'"), r_pw)
     pg.goto("https://b.example.com/job/1"); runner._watch_tab(pg, {"id": job}); pg.click("text=Los!"); pg.click("#fw"); pg.keyboard.type("Django"); pg.keyboard.press("Tab")
     db.x("DELETE FROM questions"); db.forget("b.example.com"); runner.learn_from_tabs(off)
     check("switched off in the Settings: nothing is noted", db.recall("b.example.com", "open")[0] is None and not db.q("SELECT 1 FROM questions"))
     pg.close(); runner.learn_from_tabs(run)
     check("a closed tab is not watched any more", pg not in runner._watch.of(uid))
     br.close()
+
+# ---- small things the real sites showed ----
+from bot import answers as _answers
+pj = dict(config.get("profile"), _job_title="Senior .NET Developer", current_title="Lead Developer")
+ask = lambda q, pr=pj: (_answers.decide({"kind": "text", "label": q, "options": []}, pr, {}) or {}).get("value")
+check("'Which position are you applying for?' gets the title of the job (known, not guessed)",
+      ask("AUF WELCHE STELLE BEWIRBST DU DICH?") == "Senior .NET Developer" and ask("Which position are you applying for?") == "Senior .NET Developer")
+check("... a bare 'Position' or 'Job title' does not (it may mean your current one), and without a title the bot asks",
+      ask("Position") is None and ask("Job title") is None and ask("Which position are you applying for?", config.get("profile")) is None)
+check("an error message of the page is never put to you as a question", forms.NOT_A_QUESTION.search("Es ist ein Fehler aufgetreten") and forms.NOT_A_QUESTION.search("An error occurred")
+      and not forms.NOT_A_QUESTION.search("Have you ever made an error at work?"))
+
+# ---- what one user's bot learns about a site helps the other users of this server ----
+db.remember("shared.example.com", "open", "Hier lang"); db.remember("shared.example.com", "success", "Danke, Lea!")
+u2 = db.create_user("second@example.com", "Second", "x")
+db.use_user(u2); db.init(); config.ensure_defaults()
+check("another user's bot knows the button the first one found", db.recall("shared.example.com", "open") == ("Hier lang", 0), db.recall("shared.example.com", "open"))
+check("... but nothing personal: not the site's words of thanks, no answers, no list of what the other learned",
+      db.recall("shared.example.com", "success")[0] is None and db.learned() == [] and not db.q("SELECT 1 FROM questions"))
+db.forget("shared.example.com", "open")
+db.use_user(uid)
+check("when it stops working for one, it is corrected for all", db.recall("shared.example.com", "open")[0] == "Hier lang" and (db.forget("shared.example.com", "open") or True) and db.recall("shared.example.com", "open")[0] is None)
+
+# ---- a form the site turned down: what it names as missing becomes a question, not a whole form for you ----
+import re as _re
+E1 = "Missing entry for required field: Place of Residence | Place of Residence | Missing entry for required field: Which of the following have you implemented in a project before? | Which of the following have you implemented in a project before?"
+E2 = "* | Lebenslauf* erforderlich | Lea_CV.pdf 252.78 KB | 252.78 KB | Das hat nicht geklappt. Bitte versuch’s nochmal. | Wie hast Du von diesem Job erfahren?* erforderlich"
+check("the fields a site names as missing are read", ats.missing_fields(E1) == ["Place of Residence", "Which of the following have you implemented in a project before?"]
+      and ats.missing_fields(E2) == ["Wie hast Du von diesem Job erfahren?"], (ats.missing_fields(E1), ats.missing_fields(E2)))
+check("... a plain 'this field is required' names nothing", ats.missing_fields("This field is required and can not be left empty. | candidate.locations.value") == [])
+mj = db.x("INSERT INTO jobs(url,title,status,note,created,updated) VALUES(?,?,?,?,0,0)", ("https://m.example.com/job/1", "M", "new", ""))
+db.set_setting("profile", dict(config.get("profile"), city="Lahore", country="Pakistan"))
+ids = ats.ask_missing(E1 + " | First name is required", {"id": mj}, config.get("profile"), config.get("skills"))
+asked = [r["text"] for r in db.q("SELECT text FROM questions WHERE id IN (%s)" % ",".join("?" * len(ids)), tuple(ids))] if ids else []
+check("what the bot has no answer for is asked as a question; what it knows (your name) is not asked again",
+      "Which of the following have you implemented in a project before?" in asked and "First name" not in asked, asked)
+check("... and the Improvements list says so", any("named what is missing" in i["text"] for i in db.improvements()))
+check("a site's own 'that did not work, try again' is not taken for a wrong field", all(_re.search(ats.SITE_ERROR_RX, t, _re.I) for t in (
+      "There was an error submitting your application. Please try again.", "Das hat nicht geklappt. Bitte versuch’s nochmal.",
+      "Deine Bewerbung konnte aufgrund eines technischen Fehlers nicht übermittelt werden. Bitte versuche es später erneut.")) and not _re.search(ats.SITE_ERROR_RX, "Place of Residence is required", _re.I))
 
 # ---- the bot's own model: trains itself, tests itself, tunes itself, is only used when it passes ----
 from bot import brain
@@ -158,7 +256,7 @@ for k, f, y, w in rows:
     db.x("INSERT INTO brain_examples(model,key,feats,label,ts,w) VALUES('tune',?,?,?,?,1)", (k, _json.dumps(f), y, _time.time()))
 db.x("INSERT INTO brain_models(model,data) VALUES('tune',?)", (_json.dumps({"weights": {}, "ready": False, "rounds": 0, "seen": 0, "params": {"rate": 0.0001, "decay": 0.0, "epochs": 1}, "acc": 0, "counts": {}}),))
 brain._cache.of(uid).pop("tune", None)
-for _ in range(4):
+for _ in range(7):
     brain.train("tune")
 tuned = brain._data("tune")
 check("started with bad settings, it found better ones by itself and says so", tuned["params"]["rate"] > 0.01 and tuned["ready"] and any("tuned itself" in i["text"] for i in db.improvements()), tuned["params"])
@@ -177,6 +275,17 @@ db.x("INSERT INTO jobs(source,url,title,status,note,created,updated) VALUES(?,?,
 brain.learn_jobs()
 sj = next(m for m in brain.stats() if m["model"] == "job")
 check("every job the bot worked on is an example - not the ones that only failed because of the connection", sj["n"] == 60 and sj["ready"] and sj["rounds"] <= 2, sj)
+q_ = db.x("INSERT INTO jobs(source,url,title,status,note,created,updated) VALUES(?,?,?,?,?,0,0)", ("portal:P", "https://quic.example.com/1", "Dev", "failed", "Page.goto: net::ERR_QUIC_PROTOCOL_ERROR at https://quic.example.com/1"))
+old_ = db.x("INSERT INTO jobs(source,url,title,status,note,created,updated) VALUES(?,?,?,?,?,0,?)", ("portal:P", "https://alt.example.com/1", "Dev", "needs_you", "no application form or Apply button found", _time.time() - 50 * 86400))
+brain.learn_jobs()
+ex_ = {r["key"]: r["ts"] for r in db.q("SELECT key, ts FROM brain_examples WHERE model='job'")}
+check("a browser / network error is not held against the site; an example carries the day it happened, not today",
+      str(q_) not in ex_ and len(ex_) == 61 and abs(ex_[str(old_)] - (_time.time() - 50 * 86400)) < 60, len(ex_))
+db.x("UPDATE jobs SET status='new', note='' WHERE id=?", (old_,))
+brain.learn_jobs()
+check("a job that is in the queue again: its old result is no example any more",
+      not db.q("SELECT 1 FROM brain_examples WHERE model='job' AND key=?", (str(old_),)) and next(m for m in brain.stats() if m["model"] == "job")["n"] == 60)
+db.x("DELETE FROM jobs WHERE id IN (?,?)", (q_, old_))
 a = db.x("INSERT INTO jobs(source,url,title,status,note,created,updated) VALUES(?,?,?,?,?,0,0)", ("portal:P", "https://neu.myworkdayjobs.com/job/1", "Dev", "new", ""))
 b_ = db.x("INSERT INTO jobs(source,url,title,status,note,created,updated) VALUES(?,?,?,?,?,0,0)", ("portal:P", "https://neu.jobs.personio.de/job/1", "Dev", "new", ""))
 m_ = db.x("INSERT INTO jobs(source,url,title,status,note,created,updated) VALUES(?,?,?,?,?,0,0)", ("manual", "https://hand.myworkdayjobs.com/job/1", "Dev", "new", ""))
@@ -186,6 +295,13 @@ rows = [r for r in rows if r["id"] != m_]
 check("then the job most likely to go through, on a company the bot never saw", runner._pick(rows, run)["id"] == b_, runner._pick(rows, run)["url"])
 ch = brain.chance(dict(db.q("SELECT * FROM jobs WHERE id=?", (b_,))[0])), brain.chance(dict(db.q("SELECT * FROM jobs WHERE id=?", (a,))[0]))
 check("the chance of a job is known before it is tried", ch[0] > 0.8 and ch[1] < 0.2, ch)
+wa, wb = brain.why(dict(db.q("SELECT * FROM jobs WHERE id=?", (a,))[0])), brain.why(dict(db.q("SELECT * FROM jobs WHERE id=?", (b_,))[0]))
+check("... and why, in plain words", "0 of 30 went through" in wa and "30 of 30 went through" in wb, (wa, wb))
+db.x("UPDATE jobs SET updated=?, applied_at=NULL WHERE status IN ('applied','needs_you')", (_time.time() - 10 * 86400,))
+db.x("UPDATE jobs SET updated=? WHERE id IN (SELECT id FROM jobs WHERE status='applied' LIMIT 20)", (_time.time() - 3600,))
+db.x("UPDATE jobs SET updated=? WHERE id IN (SELECT id FROM jobs WHERE status='needs_you' LIMIT 5)", (_time.time() - 3600,))
+tr = brain.trend()
+check("is it getting better: this week against the week before", tr == {"now": (20, 25), "before": (10, 35)}, tr)
 check("... the other one is not left out: it is next", runner._pick([r for r in rows if r["id"] != b_], run)["id"] == a)
 check("model switched off in the Settings: jobs in the order they came", runner._pick(rows, dict(run, own_model=False))["id"] == a)
 db.x("DELETE FROM improvements")

@@ -14,7 +14,7 @@ import time
 from flask import Flask, Response, jsonify, redirect, render_template, request, send_file, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from bot import ai, brain, mailbox, answers, config, cvparse, db, forms, runner, tailor, translate, notify, viewer
+from bot import accounts, ai, brain, mailbox, answers, config, cvparse, db, forms, runner, tailor, translate, notify, viewer
 
 app = Flask(__name__)
 os.makedirs(db.DATA, exist_ok=True)
@@ -423,7 +423,7 @@ def api_state():
     outcomes = {r["outcome"]: r["n"] for r in db.q("SELECT outcome, COUNT(*) n FROM jobs WHERE status='applied' AND IFNULL(outcome,'')<>'' GROUP BY outcome")}
     waiting = db.q("SELECT COUNT(*) n FROM jobs WHERE status='applied' AND IFNULL(outcome,'')='' AND applied_at IS NOT NULL AND applied_at<?", (followup_before(),))[0]["n"]
     at_captcha = db.q("SELECT COUNT(*) n FROM jobs WHERE status='needs_you' AND note LIKE ?", (CAPTCHA_NOTE,))[0]["n"]
-    return jsonify(review=db.q("SELECT COUNT(*) n FROM jobs WHERE status='review'")[0]["n"], report=report(), learned=db.learned(12), improvements=db.improvements(40), brain=brain.stats(), need_groups=need_groups(), by_country=country_counts(), applied_places=place_counts(sent), captcha_jobs=at_captcha, outcomes=outcomes, followup=waiting, running=mine, busy_other=runner.state["running"] and not mine,
+    return jsonify(review=db.q("SELECT COUNT(*) n FROM jobs WHERE status='review'")[0]["n"], report=report(), learned=db.learned(12), improvements=db.improvements(40), trend=brain.trend(), brain=brain.stats(), need_groups=need_groups(), by_country=country_counts(), applied_places=place_counts(sent), captcha_jobs=at_captcha, outcomes=outcomes, followup=waiting, running=mine, busy_other=runner.state["running"] and not mine,
                    status=runner.state["status"] if mine else "stopped", counts=counts,
                    target=runner.state["target"] if mine else "all", login_wait=runner.state["login_wait"] if mine else "", code_wait=forms.CODE["want"] if mine else "",
                    pending_questions=pending, files=files, setup_done=bool(db.get_setting("setup_done")),
@@ -848,6 +848,7 @@ def api_jobs():
                 if r["status"] == "new":
                     c = brain.chance(r, sites)
                     r["chance"] = None if c is None else round(c * 100)
+                    r["chance_why"] = "" if c is None else brain.why(r, sites)
     except Exception:
         pass
     if not request.args.get("meta"):
@@ -923,6 +924,20 @@ def api_job_outcome(job_id):
 def api_notify_test():
     ok, why = notify.send(config.get("run"), "JobBot test", "This is the test e-mail of your JobBot dashboard.\nIf you can read it, the mail settings are right.")
     return jsonify(ok=ok, error=why)
+
+
+@app.get("/api/site_accounts")
+def api_site_accounts():
+    """The accounts the bot made for you on job sites (setting "make_accounts"): yours to see, to use and to delete."""
+    return jsonify([dict(a, created=a["created"]) for a in accounts.listing()])
+
+
+@app.post("/api/site_accounts/forget")
+def api_site_accounts_forget():
+    """Takes the account off the bot's list (it then never logs in there again). The account on the site itself stays:
+    only you can delete that, on the site."""
+    accounts.forget(str((request.json or {}).get("host") or "")[:200])
+    return jsonify(ok=True)
 
 
 @app.post("/api/jobs/requeue")

@@ -409,6 +409,11 @@ check("Germany gets its own CV, also written 'Deutschland'; the usual CV file is
       and open(db.abs_path(de["cv_path"]), "rb").read() == b"%PDF-1.4 de" and open(db.abs_path(PR["cv_path"]), "rb").read() != b"%PDF-1.4 de"
       and config.cv_for({"location": "Netherlands"}, PR) is PR and config.cv_for({"location": ""}, PR) is PR and config.cv_for({}, PR) is PR
       and config.get("profile")["cv_path"] == PR["cv_path"], de)
+same = lambda loc: config.cv_for({"location": loc}, PR).get("cv_path") == de["cv_path"]
+check("the country is found in a longer place too: 'Berlin, Germany', 'München, Bayern, Deutschland', 'Germany (Remote)'",
+      same("Berlin, Germany") and same("München, Bayern, Deutschland") and same("Germany (Remote)") and same("Remote - Germany")
+      and config.cv_for({"location": "Dubai, United Arab Emirates"}, PR) is PR and config.cv_for({"location": "New York, NY, US"}, PR) is PR
+      and config.country_of("KSA") == "saudi arabia" and config.country_of("Georgia, United States") == "united states")
 check("another country can be added, a wrong file type is refused, the list shows it all",
       up("Austria", "cv at.docx").get_json()["ok"] and up("Spain", "photo.png").status_code == 400 and up("", "x.pdf").status_code == 400
       and [(x["country"], bool(x["file"])) for x in c.get("/api/cvs").get_json()["cvs"]] == [("Germany", True), ("Netherlands", False), ("Austria", True)])

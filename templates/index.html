@@ -257,7 +257,8 @@
     <h2>Languages</h2>
     <p class="hint">Level: none, A1, A2, B1, B2, C1, C2 or native.</p>
     <table style="max-width:420px"><tbody id="langs"></tbody></table>
-    <div class="row" style="margin-top:10px"><button onclick="addLang()">+ Add language</button><button class="primary" onclick="saveProfile()">Save</button><span class="saved" id="sv_profile">Saved</span></div>
+    <div class="row" style="margin-top:10px"><button onclick="addLang()">+ Add language</button><button class="primary" onclick="saveProfile()">Save</button>><span class="saved" id="sv_profile">Saved</span></div>
+  <div id="siteAccounts"></div>
   </section>
 
   <section id="tab-portals">
@@ -345,6 +346,7 @@ const RUN_LABELS = { dry_run:"Dry run: fill forms but do NOT submit", linkedin_e
   notify_email:"E-mail me when the bot needs me (questions, captcha, stuck) and a summary once a day",
   smtp_host:"E-mail: mail server of my account (e.g. smtp.gmail.com)", smtp_port:"E-mail: port (587, or 465)", smtp_user:"E-mail: my address (login of the mail server)",
   watchdog_minutes:"Watchdog: when the bot did nothing for this many minutes, its browser is closed and opened again (0 = never)",
+  make_accounts:"Make accounts for me: on a site that only takes applications with an account, the bot makes one with your name and e-mail and a password of its own, and logs in with it next time. The accounts are listed under Profile. Captchas and e-mail confirmations stay with you. OFF = such jobs are left for you",
   own_model:"Own model: the bot trains a small model of its own on every result, all the time. It takes the jobs most likely to go through first (none is left out) and tries the likeliest Apply button first",
   self_learn:"Learn by itself: when no Apply button is found, the bot tries the other buttons that look like one and remembers, per site, the one that opened the form",
   learn_from_me:"Learn from me: in a tab left open for you the bot notes the button you press and the answers you type (never passwords or codes) and does it itself next time",
@@ -441,7 +443,13 @@ async function saveServer(test) { say("svMsg", test ? "Sending…" : "", false);
   const r = await api("/api/admin/server", { signup_open: $("svSignup").checked, remote_view: $("svView").checked, site_url: $("svUrl").value, smtp_host: $("svHost").value, smtp_port: $("svPort").value, smtp_user: $("svUser").value, smtp_password: $("svPass").value, test });
   say("svMsg", r.ok ? (test ? "Saved. Test e-mail sent to your address." : "Saved") : r.error || "Could not save", !r.ok); if (r.ok) { $("svPass").value = ""; loadUsers(); } }
 function show(k) { if (!SETUP_DONE && k !== "account" && k !== "users" && k !== "view") k = "setup"; cur = k; if (k === "users") loadUsers(); if (k === "view") setTimeout(viewLoop, 0); nav(); if (k === "setup" && S.profile && !$("w_about").innerHTML) renderWizard(); document.querySelectorAll("section").forEach(s => s.classList.toggle("active", s.id === "tab-" + k));
-  if (k === "jobs") loadJobs(); if (k === "questions") loadQuestions(); refresh(); }
+  if (k === "jobs") loadJobs(); if (k === "questions") loadQuestions(); if (k === "profile") loadSiteAccounts(); refresh(); }
+// accounts the bot made on job sites (setting "Make accounts for me")
+let SITE_ACC = [];
+async function loadSiteAccounts() { SITE_ACC = await api("/api/site_accounts");
+  const STATE = { trying: "sign-up not finished", made: "made - e-mail may still need confirming", ok: "in use" };
+  setHTML($("siteAccounts"), SITE_ACC.length ? `<h2>Accounts the bot made for you</h2><p class="hint">One per site, made with your name and e-mail because the site only takes applications with an account. They are yours: log in with them yourself whenever you like. "Forget" only takes one off this list - to delete the account itself, do that on the site.</p><table class="plain"><tr><th>Site</th><th>E-mail</th><th>Password</th><th>State</th><th></th></tr>`
+    + SITE_ACC.map((a, i) => `<tr><td><b>${esc(a.host)}</b></td><td>${esc(a.email)}</td><td><span id="sap${i}">••••••••</span> <button class="small" onclick="const e = $('sap${i}'); e.textContent = e.textContent.startsWith('•') ? SITE_ACC[${i}].password : '••••••••'">show</button> <button class="small" onclick="navigator.clipboard.writeText(SITE_ACC[${i}].password); toast('Password copied')">copy</button></td><td>${esc(STATE[a.state] || a.state)}</td><td><button class="small" onclick="if (confirm('Take this account off the list? The bot will not log in there any more.')) api('/api/site_accounts/forget', { host: SITE_ACC[${i}].host }).then(loadSiteAccounts)">Forget</button></td></tr>`).join("") + `</table>` : ""); }
 
 function field(obj, k, labels) {
   const v = obj[k], label = (labels && labels[k]) || nice(k);
@@ -468,7 +476,7 @@ async function loadSettings() {
   $("s_keywords").value = S.search.keywords.join("\n"); $("s_countries").value = S.search.countries.join("\n");
   $("s_days").value = S.search.posted_within_days; $("s_exclude").value = S.search.exclude_title; $("s_include").value = S.search.include_title;
   // the settings in groups, so each one is found where you look for it; a setting no group names goes under "Other"
-  const GROUPS = [["Applying", ["dry_run","linkedin_enabled","linkedin_external","linkedin_daily_limit","external_daily_limit","delay_min_sec","delay_max_sec","work_hours","skip_optional","reuse_similar_answers","translate_questions"]],
+  const GROUPS = [["Applying", ["make_accounts","dry_run","linkedin_enabled","linkedin_external","linkedin_daily_limit","external_daily_limit","delay_min_sec","delay_max_sec","work_hours","skip_optional","reuse_similar_answers","translate_questions"]],
     ["Which jobs to apply to", ["one_per_company","min_match_percent","review_below_percent","skip_no_sponsorship","min_salary_year","skip_old_jobs","blocked_companies","skip_if_text"]],
     ["CV and cover letter", ["tailor_cv","tailor_cover","cover_template"]],
     ["Search", ["discover_every_minutes","search_pause_min_sec","search_pause_max_sec"]],
@@ -636,7 +644,7 @@ function jobStatusChanged() { if ($("jobFilter").value !== "applied") { $("jobFr
 function jobRow(j, byDay) {
   const t = j.status === "applied" ? (j.applied_at ? (byDay ? new Date(j.applied_at * 1000).toLocaleTimeString([], { hour:"2-digit", minute:"2-digit" }) : when(j.applied_at)) : "date not known") : when(j.updated);
   return `<tr><td>${t}</td><td class="url"><a href="${esc(j.url)}" target="_blank" rel="noopener">${esc(j.title || j.url)}</a>${j.company ? "<br><span class='hint'>" + esc(j.company) + "</span>" : ""}</td>
-    <td>${esc(j.place || "")}<br><span class="hint">${esc(j.site || hostOf(j.url))}<br>found via ${esc(sourceName(j.source))}</span></td><td><span class="st ${esc(j.status)}">${esc(j.status.replace("_", " "))}</span></td><td>${j.status === "applied" ? `<select class="small" style="width:auto" onchange="setOutcome(${j.id}, this.value)" title="What came back for this application?">${[["", "no answer yet"], ["interview", "interview"], ["rejected", "rejected"], ["offer", "offer"]].map(([v, l]) => `<option value="${v}" ${(j.outcome || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select><br>` : ""}${j.score != null ? `<span class="hint">match ${j.score}%</span><br>` : ""}${j.chance != null ? `<span class="hint" title="The bot's own model, from what happened on this site and with this company before. Jobs with a better chance are taken first; none is left out.">chance to go through by itself: ${j.chance}%</span><br>` : ""}${esc(j.note)}${j.own_cv ? `<br><a href="/api/jobs/${j.id}/cv" target="_blank" rel="noopener">CV made for this job</a>` : ""}</td>
+    <td>${esc(j.place || "")}<br><span class="hint">${esc(j.site || hostOf(j.url))}<br>found via ${esc(sourceName(j.source))}</span></td><td><span class="st ${esc(j.status)}">${esc(j.status.replace("_", " "))}</span></td><td>${j.status === "applied" ? `<select class="small" style="width:auto" onchange="setOutcome(${j.id}, this.value)" title="What came back for this application?">${[["", "no answer yet"], ["interview", "interview"], ["rejected", "rejected"], ["offer", "offer"]].map(([v, l]) => `<option value="${v}" ${(j.outcome || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select><br>` : ""}${j.score != null ? `<span class="hint">match ${j.score}%</span><br>` : ""}${j.chance != null ? `<span class="hint" title="The bot's own model, from what happened on this site and with this company before. Jobs with a better chance are taken first; none is left out.">chance to go through by itself: ${j.chance}%${j.chance_why ? " - " + esc(j.chance_why) : ""}</span><br>` : ""}${esc(j.note)}${j.own_cv ? `<br><a href="/api/jobs/${j.id}/cv" target="_blank" rel="noopener">CV made for this job</a>` : ""}</td>
     <td style="white-space:nowrap">${/by e-mail/.test(j.note || "") && j.status !== "applied" && (S.run || {}).mail_button !== false ? `<button class="small" onclick="mailDraft(${j.id})">Write e-mail</button> ` : ""}${j.status === "review" ? `<button class="small primary" onclick="setJob(${j.id},'new')">Yes, apply</button> ` : j.status !== "new" && j.status !== "applied" ? `<button class="small" onclick="setJob(${j.id},'new')">retry</button> ` : ""}${j.status !== "applied" ? `<button class="small" onclick="setJob(${j.id},'applied')">I applied</button> ` : ""}${j.status !== "skipped" && j.status !== "applied" ? `<button class="small" onclick="setJob(${j.id},'skipped')">skip</button>` : ""}</td></tr>`; }
 let jobsRun = 0;
 async function loadJobs() { const run = ++jobsRun, res = await api("/api/jobs?meta=1&" + jobQuery()), rows = res.rows;
@@ -769,13 +777,15 @@ async function refresh() {
       + `<tr><td><b>${esc(g.name === "Company site" ? "Company sites" : g.name)}</b></td><td>${g.applied}</td><td>${g.interview}</td><td>${g.offer}</td><td>${g.rejected}</td><td>${g.applied - g.interview - g.offer - g.rejected}</td><td>${pc(g)}</td></tr>`).join("") + `</table>` : "");
   const ln = st.learned || [];
   const im = st.improvements || [], when = t => new Date(t * 1000).toLocaleString([], { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
-  setHTML($("improveBox"), im.length ? `<h2>Improvements</h2><p class="hint">What the bot got better at after each application, newest first.</p><div style="max-height:340px;overflow:auto"><table class="plain"><tr><th>When</th><th>After job</th><th>What improved</th></tr>`
+  const tr = st.trend || {}, pct = t => t && t[1] ? Math.round(100 * t[0] / t[1]) + "% (" + t[0] + " of " + t[1] + ")" : "";
+  const trHTML = pct(tr.now) ? `<p><b>Went through by itself, last 7 days: ${pct(tr.now)}</b>${pct(tr.before) ? ` &nbsp;·&nbsp; the 7 days before: ${pct(tr.before)}` : ""}</p>` : "";
+  setHTML($("improveBox"), im.length ? `<h2>Improvements</h2>${trHTML}<p class="hint">What the bot got better at after each application, newest first.</p><div style="max-height:340px;overflow:auto"><table class="plain"><tr><th>When</th><th>After job</th><th>What improved</th></tr>`
     + im.map(i => `<tr><td style="white-space:nowrap">${when(i.ts)}</td><td>${i.job_id ? "#" + i.job_id + " " + esc((i.title || "").slice(0, 50)) : ""}</td><td>${esc(i.text)}</td></tr>`).join("") + `</table></div>` : "");
   const br = st.brain || [], BN = { job: "Which jobs go through", button: "Which button opens the form" };
   const brHTML = br.length ? `<h2>The bot's own model</h2><p class="hint">Trains itself on every result. It tests and tunes itself, and what it expected is compared with what happened. It is used only while it passes (50% = guessing); else the fixed rules work.</p><table class="plain"><tr><th>Learns</th><th>Examples</th><th>Own test</th><th>Right in real life</th><th>Trained</th><th>State</th></tr>`
     + br.map(m => `<tr><td><b>${esc(BN[m.model] || m.model)}</b></td><td>${m.n}</td><td>${m.acc ? Math.round(m.acc * 100) + "%" : "-"}</td><td>${m.live_asked ? m.live_right + " of " + m.live_asked : "-"}</td><td>${m.rounds}×</td><td>${m.ready ? "in use" : "still learning"}</td></tr>`).join("") + `</table>` : "";
   setHTML($("learnedBox"), (ln.length || br.length) && (S.run || {}).show_report !== false ? brHTML + (!ln.length ? "" : `<h2>What the bot learned</h2><p class="hint">Found out by the bot itself or seen from what you did in an open tab. It uses this on the next job of the same site.</p><table class="plain"><tr><th>Site</th><th>Learned</th><th>Used</th></tr>`
-    + ln.map(l => `<tr><td><b>${esc(l.host)}</b></td><td>${l.key === "open" ? "the form opens with" : l.key === "success" ? "an application that went out is confirmed with" : esc(l.key)} "${esc(l.value)}"</td><td>${l.hits}×</td></tr>`).join("") + `</table>`) : "");
+    + ln.map(l => `<tr><td><b>${esc(l.host)}</b></td><td>${l.key === "open" ? "the form opens with" : l.key === "send" ? "the form is sent with" : l.key === "success" ? "an application that went out is confirmed with" : esc(l.key)} "${esc(l.value)}"</td><td>${l.hits}×</td></tr>`).join("") + `</table>`) : "");
   jobCountries(cs);
   renderTargets(st);
   let banners = "";

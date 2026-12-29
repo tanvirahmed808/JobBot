@@ -128,7 +128,9 @@ Job portals tab → "+ Add portal". Search address mein `{keyword}` aur `{locati
 
 - **By itself** (setting "Learn by itself"): when the fixed wordings find no Apply button, the bot tries what else on the
   page looks like one (never Login, LinkedIn, job alerts) and remembers, per site, the button behind which the form came
-  up. Earlier jobs of that site that had "no form" are tried again. What stops working is forgotten.
+  up. Earlier jobs of that site that had "no form" are NOT sent again by the bot itself (you may have sent one by hand
+  meanwhile): the Improvements list says how many can go through now, and "Try again" on the Dashboard does it. What
+  stops working is forgotten.
 - **From you** (setting "Learn from me"): in a tab the bot left open because it was stuck, it notes the button you press
   and the answers you type. The button is used on the next job of that site; an answer goes to your profile or your
   answers and is filled in from then on. When the site confirms your application there, the job is marked as applied.
@@ -137,8 +139,73 @@ Job portals tab → "+ Add portal". Search address mein `{keyword}` aur `{locati
 
 ## The bot's own model (setting "Own model")
 
-`bot/brain.py` is a small model the bot trains itself, on this PC, without any subscription. After every application it
-takes one training step; every few examples it trains again from the start on everything and tests itself on examples
-it did not train on. It is used only while it passes that test, else the fixed rules decide. It learns which jobs go
-through by themselves (those are taken first, none is left out) and which button opens a form. The Dashboard shows the
-model and, under "Improvements", what the bot got better at after each application. It never makes up an answer.
+`bot/brain.py` is a small model the bot trains itself, on this PC, without any subscription or internet. All of the
+algorithm is in that one file:
+
+- **What it learns.** "job": will an application on this job go through by itself? (the site, the kind of site, the
+  company, what happened with that company's jobs before - only what is known *before* the job is opened).
+  "button": does a button with these words open an application form? It starts with wordings in several languages and
+  learns from every button the bot tried and every button you pressed.
+- **It never stops training.** After every application it takes one training step; every few examples it trains again
+  from the start on everything. Newer examples count more than old ones.
+- **It tests itself.** Five times it is trained on four fifths of the examples and asked about the fifth.
+- **It tunes itself.** It tries other settings of its own and keeps those that do better on that test.
+- **It is checked against real life.** Before every job it writes down what it expects; afterwards it looks whether it
+  was right. A model that is wrong in real life is switched off, whatever its test says; the fixed rules decide then.
+- **It stays curious.** A site it knows little about gets a small bonus, so it is tried.
+- **What it is used for.** Jobs most likely to go through are taken first (none is left out; the job list shows the
+  chance and what it rests on). The likeliest Apply button is tried first, also in a language no fixed rule knows.
+- The Dashboard shows the model (examples, own test, right in real life), the share of jobs that went through by
+  themselves this week against last week, and under "Improvements" what the bot got better at after each application.
+- It never makes up an answer to a question.
+
+## More the bot does by itself now
+
+- A form inside a frame (the company's applicant system built into its page) is opened directly; a form that loads a
+  moment after the page is waited for; a "load the form" button is pressed.
+- A site that turns the form down and names what is missing ("Missing entry for required field: ...") becomes a
+  question for you instead of a whole form: with your answer the job is tried again by itself.
+- A site's own "error while sending, try again" is tried once more, then handed to you with that exact reason.
+- A Send button in words no rule knows: the one submit button of the form itself is used, and remembered for the site.
+- A site's own words for "sent" are learned when you press "I applied" after sending in the open tab.
+- "No form found" is no longer said where the truth is "this site wants an account" or "a robot check stands before
+  the job".
+
+## Sites that want an account (setting "Make accounts for me", OFF unless you switch it on)
+
+`bot/accounts.py`. With the setting on, the bot makes ONE account per site with your name and e-mail from the profile
+and a password it makes up for that site alone, and logs in with it next time. The accounts are listed under "Profile"
+(site, e-mail, password - show, copy, forget). Not in a dry run. Captchas stay with you; an e-mail the site wants
+confirmed is confirmed by you (or read from your mailbox when "Read my mailbox" is on). Passwords are kept encrypted in
+your data folder (`accounts.key` lies next to them - keep the `data` folder private).
+
+One account per address (`jobs.acme.com` and `acme.teamtailor.com` are two): a password made for one company is never
+typed at another.
+
+## Safety checks around Send (bot/ats.py, bot/runner.py)
+
+- **"Sent" needs proof.** A form page that carries "thank you" / "success" in its text or address from the start
+  (a "Customer Success Manager" job) confirms nothing: there only the form being gone counts (`ats.sent`).
+- **Never a second Send.** After Send was clicked the bot never opens the application again in the same try. An error
+  text of the site counts only when it was not on the page before Send.
+- **Only the application form.** A frame is opened only when it holds a real form (not a newsletter or contact
+  embed), and the Send fallback only presses the button of a form with an upload or several boxes.
+- **Open tabs.** A job is marked "applied" by the bot only when you pressed something on the application form in that
+  tab, the form is gone and the site confirms. "Thank you for registering" is no application.
+- **Passwords.** A password box on a form is never a question on the Dashboard and never kept with the answers. A box
+  that was a password box stays unseen by "Learn from me" when "show password" turns it into text; one-time codes too.
+- **What is shared between users of one server:** only buttons the bot found itself - never one you pressed.
+
+## What the model looks at (bot/brain.py)
+
+Only what is known before a job is opened: the company, the site and its kind, where other jobs of the company led,
+and - new - whether LinkedIn's own list said "Easy Apply" for it (`jobs.badge`). A browser or network error is not
+held against a site, a job that is in the queue again loses its old result, and every example carries the day it
+happened. On the real history (165 jobs, 4 days) the model is right in about 81% of the jobs it had not seen; five
+other ways of training (averaging, bagging, dropping rare things, other weights for old failures) did not beat that,
+so it is new knowledge, not another formula, that makes it better.
+
+## CV per country
+
+`config.country_of(place)`: "Germany", "Berlin, Germany", "München, Bayern, Deutschland" and "Germany (Remote)" are all
+Germany. A job without a place gets the usual CV.

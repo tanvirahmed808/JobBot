@@ -1,13 +1,74 @@
 """Apply on company / ATS career pages (Personio, Recruitee, Softgarden, Teamtailor, generic)."""
 import re
 
-from . import brain, db, forms, notify
+from . import accounts, answers, brain, db, forms, notify
 from . import tailor
 from .forms import NeedAnswers, NeedsYou  # noqa: F401  (re-exported)
 
 # sites that force an account, password or e-mail login link: the bot will not create accounts
 ACCOUNT_SITES = r"myworkdayjobs|workday\.com|successfactors|avature\.net|taleo|icims\.com|oraclecloud|" \
-                r"join\.com|smartrecruiters\.com/.*/login|brassring|jobvite\.com/.*/login"
+                r"join\.com|smartrecruiters\.com/.*/login|brassring|jobvite\.com/.*/login|hr\.cloud\.sap|talentcommunity/apply|" \
+                r"instaffo\.com|empion\.io|talenthop\.com|remotehunter\.com|fetchjobs\.co|/apply-with-ai/"
+
+# what a page says when it is not the form's fault that there is none
+ROBOT_FRAMES = r"captcha-delivery\.com|challenges\.cloudflare\.com|geo\.captcha|perimeterx|px-captcha|hcaptcha\.com/captcha"
+ROBOT_TEXT = r"you have been blocked|verify (that )?you are (a )?human|are you a robot|checking your browser|pardon our interruption|" \
+             r"unusual traffic|access denied|security check\b.{0,40}support id|bitte bestätigen sie, dass sie kein roboter"
+ACCOUNT_HTML = r"successfactors|jobs2web|rmkcdn|talentcommunity/apply"
+ACCOUNT_TEXT = r"(create|sign up for) an account to apply|log ?in to apply|sign in to apply|register to apply|(konto|profil) erstellen, um|" \
+               r"melde dich an, um dich zu bewerben|registriere dich, um dich zu bewerben|zum bewerben (anmelden|registrieren)"
+
+
+NOT_A_FORM_FRAME = r"recaptcha|hcaptcha|captcha|consent|cookie|usercentrics|onetrust|googletagmanager|google\.com/maps|doubleclick|youtube|vimeo|" \
+                   r"facebook|twitter|linkedin\.com|snapchat|tiktok|hotjar|intercom|zendesk|chat|analytics|about:blank|" \
+                   r"sibforms|brevo|pardot|mailchimp|list-manage|cleverreach|newsletter|hsforms|hubspot|klaviyo|rapidmail|getresponse|calendly"
+
+
+def framed_form(page):
+    """Many company sites show the application form of their applicant system inside a frame. The bot reads the page
+    itself, not frames - so it goes to the frame's own address, where the same form is the page. Returns that address."""
+    for f in page.frames:
+        u = f.url or ""
+        if f is page.main_frame or not u.startswith("http") or re.search(NOT_A_FORM_FRAME, u, re.I) or re.search(ACCOUNT_SITES, u, re.I):
+            continue
+        try:
+            if f.evaluate("""() => { const shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+                    const all = [...document.querySelectorAll('input:not([type=hidden]), textarea, select')].filter(shown);
+                    return !document.querySelector('input[type=password]') && ((all.some(e => e.type === 'email') && all.length >= 4) || (!!document.querySelector('input[type=file]') && all.length >= 3)); }"""):
+                return u
+        except Exception:
+            continue
+    return None
+
+
+def _login_page(page):
+    """A password box that can be seen, no upload and only a few boxes: the page is a login or a sign-up, not an
+    application form (an application form that also offers to set a password has the CV upload and many more boxes)."""
+    try:
+        return bool(page.evaluate("""() => { const shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+            const pw = [...document.querySelectorAll('input[type=password]')].filter(shown);
+            if (!pw.length) return false;
+            const box = pw[0].closest('form') || document;
+            return !box.querySelector('input[type=file]') && [...box.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]), textarea, select')].filter(shown).length <= 7; }"""))
+    except Exception:
+        return False
+
+
+def why_no_form(page):
+    """No form and no way to one. Before the bot says "no form found": is it a robot check, or a site that only takes
+    applications from people with an account? Then that is what the job's note says - it is the truth, it is what
+    you can act on, and the bot's own model learns the right thing about such sites. Returns the note or None."""
+    try:
+        body = page.evaluate("() => document.body.innerText.slice(0, 4000)")
+        html = page.content()[:600000]
+    except Exception:
+        return None
+    frames = " ".join(f.url or "" for f in page.frames if f is not page.main_frame)
+    if re.search(ROBOT_FRAMES, frames + " " + page.url, re.I) or (len(body) < 1500 and re.search(ROBOT_TEXT, body, re.I)):
+        return "the site shows a robot check (captcha) before it shows the job - open the link yourself"
+    if re.search(ACCOUNT_SITES, page.url, re.I) or re.search(ACCOUNT_SITES, frames, re.I) or re.search(ACCOUNT_HTML, html, re.I) or re.search(ACCOUNT_TEXT, body, re.I):
+        return "this site needs an account / login - apply yourself"
+    return None
 
 BUTTONS_JS = r"""
 () => {
@@ -48,7 +109,7 @@ CANDIDATES_JS = r"""
 (want) => {
   const vis = e => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
     return s.visibility !== 'hidden' && s.display !== 'none' && r.width > 0 && r.height > 0; };
-  const YES = /bewerb|appl(y|ication)|candida|postul|sollicit|interess|interested|join (us|our|the team)|get started|start now|jetzt starten|los geht|mitmachen/i;
+  const YES = /bewerb|appl(y|ication)|candida|postul|sollicit|interess|interested|join (us|our|the team)|get started|start now|jetzt starten|los geht|mitmachen|formular (laden|öffnen|anzeigen)|load (the )?form|open (the )?form/i;
   const NO = /linkedin|xing|indeed|google|facebook|whatsapp|twitter|share|teilen|log ?in|sign ?(in|up)|anmeld|einlogg|regist|konto|account|alert|agent|speicher|save|merk|later|später|tipps|tips|faq|how to|process|prozess|initiativ|print|druck|pdf|refer|empfehl|cookie|datenschutz|privacy|newsletter|abonn|subscribe|all jobs|alle jobs|other jobs|weitere/i;
   let n = Date.now() % 100000 * 1000 + 700;
   const seen = new Set(), first = [], rest = [];
@@ -116,7 +177,7 @@ def find_form(page, run, status=None, tried=None):
         before, now = len(ctx.pages), page
         if own:
             try:
-                brain.expect("button", c["text"].lower(), brain.button_feats(c["text"]))
+                brain.expect("button", site + "|" + c["text"].lower(), brain.button_feats(c["text"]))
             except Exception:
                 pass
         try:
@@ -135,12 +196,34 @@ def find_form(page, run, status=None, tried=None):
                 now.wait_for_load_state("domcontentloaded")
                 now.wait_for_timeout(2000)
             forms.dismiss_cookies(now)
-            ok = not re.search(ACCOUNT_SITES, now.url, re.I) and has_form(forms.extract(now))
+            ok = not re.search(ACCOUNT_SITES, now.url, re.I) and (has_form(forms.extract(now)) or bool(framed_form(now)))
+            if not ok and not re.search(ACCOUNT_SITES, now.url, re.I) and not now.locator("input[type=password]").count():
+                # one step further: the page behind it has an Apply button of its own
+                nxt = now.evaluate(BUTTONS_JS)
+                if nxt["open"] and not (nxt["openHref"] and re.search(ACCOUNT_SITES, nxt["openHref"], re.I)):
+                    if nxt["openHref"]:
+                        now.goto(nxt["openHref"], wait_until="domcontentloaded", timeout=45000)
+                    else:
+                        now.locator(f'[data-jbb="{nxt["open"]}"]').first.evaluate("e => e.click()")
+                    now.wait_for_timeout(3500)
+                    if len(ctx.pages) > before + (now is not page):
+                        now = ctx.pages[-1]
+                        now.wait_for_load_state("domcontentloaded")
+                        now.wait_for_timeout(2000)
+                    forms.dismiss_cookies(now)
+                    ok = not re.search(ACCOUNT_SITES, now.url, re.I) and has_form(forms.extract(now))
         except Exception:
             ok = False
         if own:
+            # every try teaches the model - one example per site and wording. A button that led to a login or a robot
+            # check is no example of a wrong button: it was the right one, the site just wants more
             try:
-                brain.learn("button", c["text"].lower(), brain.button_feats(c["text"]), ok)   # every try teaches the model
+                walled = not ok and (re.search(ACCOUNT_SITES, now.url, re.I) or _login_page(now) or bool(why_no_form(now)))
+            except Exception:
+                walled = True
+            try:
+                if not walled:
+                    brain.learn("button", site + "|" + c["text"].lower(), brain.button_feats(c["text"]), ok)
             except Exception:
                 pass
         if ok:
@@ -149,8 +232,8 @@ def find_form(page, run, status=None, tried=None):
                 db.improved(f"found by itself: on {site} the form opens with \"{c['text'][:60]}\" - pressed directly from now on")
                 n = db.retry_site(site)
                 if n:
-                    db.log(f"{n} earlier job(s) on {site} that had no form are tried again")
-                    db.improved(f"{n} earlier job(s) on {site} that had no form went back into the queue")
+                    db.log(f"{n} earlier job(s) on {site} wait for you because no form was found - the bot can open it now: \"Try again\" on the Dashboard")
+                    db.improved(f"{n} earlier job(s) on {site} can go through now - press \"Try again\" for them (the bot does not re-send by itself what you may have sent by hand)")
             else:
                 db.remember(site, "open", c["text"])   # counted: it worked again
             return now
@@ -173,7 +256,48 @@ SUCCESS_RX = r"thank you|vielen dank|danke für|application (has been|was) (subm
 # the site's own words for "sending did not work, try again" - not a wrong field of yours
 SITE_ERROR_RX = r"(there was an? |an? )?error (while |when )?submitting[^.\n]{0,60}|error submitting[^.\n]{0,60}|something went wrong[^.\n]{0,60}|" \
                 r"ein fehler ist aufgetreten[^.\n]{0,60}|fehler beim (ab)?senden[^.\n]{0,60}|etwas ist schief ?gelaufen[^.\n]{0,60}|" \
-                r"(could not|couldn'?t|unable to) (submit|send|process) your application[^.\n]{0,60}"
+                r"(could not|couldn'?t|unable to) (submit|send|process) your application[^.\n]{0,60}|" \
+                r"das hat nicht geklappt[^|\n]{0,60}|aufgrund eines technischen fehlers[^|\n]{0,80}|technischer fehler[^|\n]{0,60}|" \
+                r"bitte versuche?n? (sie )?es (später|erneut|noch ?mal)[^|\n]{0,40}|please try again later[^|\n]{0,40}"
+
+MISSING_RX = [r"missing entry for required field:\s*(.+)", r"^please check:\s*(.+)", r"^(.{3,160}?)\s*\*?\s*(?:ist )?(?:erforderlich|ein pflichtfeld|is required|is a required field)\.?$",
+              r"bitte (?:füllen sie|fülle) (?:das feld )?[\"„“']?(.+?)[\"“”']? aus", r"^(?:the field )?[\"“'](.+?)[\"”'] (?:is required|must be filled)"]
+
+
+def missing_fields(err):
+    """The fields a site names when it turns a form down ("Missing entry for required field: Place of Residence",
+    "Wie hast Du von diesem Job erfahren?* erforderlich"): their labels, as the site wrote them."""
+    out = []
+    for part in (err or "").split(" | "):
+        part = part.strip()
+        for rx in MISSING_RX:
+            m = re.search(rx, part, re.I)
+            if not m:
+                continue
+            label = m.group(1).strip(" *:.")
+            if (3 <= len(label) <= 200 and not re.search(r"^(this|dieses|das) (field|feld)|lebenslauf|\bcv\b|resume|anschreiben|cover|upload|datei|\bfile\b|captcha|e-?mail|passwor", label, re.I)
+                    and label.lower() not in [o.lower() for o in out]):
+                out.append(label)
+            break
+    return out[:6]
+
+
+def ask_missing(err, job, profile, skills):
+    """A site turned the form down and named fields. Those the bot has no answer for become questions for you: with
+    your answer the job is tried again by itself, and the answer is there for every later form. Returns the question ids."""
+    qids, names = [], []
+    for label in missing_fields(err):
+        try:
+            if answers.decide({"kind": "text", "label": label, "options": []}, profile, skills) is not None:
+                continue   # the answer is there - putting it into this form is what failed: that one stays with you
+        except Exception:
+            continue
+        qids.append(db.ask(label, "text", [], job["id"]))
+        names.append(label)
+    if qids:
+        db.improved("the site turned the form down and named what is missing: " + "; ".join(f"\"{n[:70]}\"" for n in names) +
+                    " - asked as a question now instead of leaving the whole form to you. With your answer the job is tried again by itself", job["id"])
+    return qids
 SUCCESS_URL = r"thank|success|/applied|confirmation|danke|applysuccess"
 
 ERRORS_JS = r"""
@@ -217,6 +341,28 @@ def normalize(url):
     return u, "generic"
 
 
+# a form whose Send button has a wording the fixed rules do not know: the ONE submit button of the form that holds
+# the e-mail field - never a button that cancels, goes back, searches or logs in. "want" = the wording learned for this site.
+SEND_JS = r"""
+(want) => {
+  const vis = e => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
+    return s.visibility !== 'hidden' && s.display !== 'none' && r.width > 0 && r.height > 0; };
+  const NO = /cancel|abbrech|zurück|back|reset|zurücksetzen|löschen|delete|clear|search|suche|log ?in|sign ?in|anmeld|upload|hochladen|browse|durchsuchen|add |hinzufügen|remove|entfernen|save|speichern|draft|entwurf|linkedin|xing|import|autofill|parse|subscribe|abonn|newsletter|sign ?up|regist|alert|benachrichtig|notify/i;
+  const mail = [...document.querySelectorAll('input[type=email], input[name*="mail" i], input[id*="mail" i]')].find(vis);
+  const form = mail && mail.closest('form');
+  if (!form) return null;
+  // the application form itself: it has the upload, or several boxes - a newsletter box in the footer has neither
+  if (!form.querySelector('input[type=file]') && [...form.querySelectorAll('input:not([type=hidden]), textarea, select')].filter(vis).length < 4) return null;
+  const text = e => ((e.innerText || e.value || e.getAttribute('aria-label') || '') + '').replace(/\s+/g, ' ').replace(/[\s!.›»→>]+$/, '').trim();
+  const all = [...form.querySelectorAll('button, input[type=submit]')].filter(e => vis(e) && (e.type || '').toLowerCase() === 'submit' && text(e) && text(e).length <= 50 && !NO.test(text(e)));
+  const mine = want ? all.filter(e => text(e).toLowerCase() === want.toLowerCase()) : [];
+  const pick = mine.length ? mine : all;
+  if (pick.length !== 1) return null;
+  if (!pick[0].dataset.jbb) pick[0].dataset.jbb = String(Date.now() % 100000 * 1000 + 900);
+  return { id: pick[0].dataset.jbb, text: text(pick[0]) };
+}
+"""
+
 HEADLINE_JS = r"""
 () => { const shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
   for (const sel of ['[role=alert], [role=status], [class*="success" i], [class*="thank" i], [class*="confirm" i]', 'h1, h2', 'h3, p']) {
@@ -233,9 +379,29 @@ def is_success(page):
         body = ""
     if re.search(SUCCESS_RX, body, re.I) or re.search(SUCCESS_URL, page.url, re.I):
         return True
-    # the words this site uses after an application went out, learned from you (see runner.learn_from_tabs)
+    # the words this site uses after an application went out, learned from you (see runner.learn_from_tabs) -
+    # only with the form gone: a headline that is also there while the form is open says nothing
     said = db.recall(db.host(page.url), "success")[0]
-    return bool(said and said.lower() in re.sub(r"\s+", " ", body).lower())
+    if not (said and said.lower() in re.sub(r"\s+", " ", body).lower()):
+        return False
+    try:
+        return not has_form(forms.extract(page))
+    except Exception:
+        return False
+
+
+def sent(page, before):
+    """After Send: does the site confirm it? before = is_success() of the page BEFORE the click. A form page that
+    carries "thank you" or "success" in its text or address from the start (a "Customer Success Manager" job,
+    "Vielen Dank für dein Interesse") confirms nothing by that - there only the form being gone counts."""
+    if not is_success(page):
+        return False
+    if not before:
+        return True
+    try:
+        return not has_form(forms.extract(page))
+    except Exception:
+        return False
 
 
 def has_form(fields):
@@ -271,7 +437,7 @@ def apply(page, job, profile, skills, run, status):
             return _apply(page, job, profile, skills, run, status)
         except forms.UploadStuck as e:
             if attempt == tries - 1:
-                raise NeedsYou(f"{e} ({tries} tries) - check your internet connection") from None
+                raise NeedsYou(f"{e} ({tries} tries) - check your internet connection, or attach the file yourself in the open tab") from None
             status(f"the site did not take the CV file (try {attempt + 1}) - opening the form again")
             page.wait_for_timeout(4000)
 
@@ -279,7 +445,8 @@ def apply(page, job, profile, skills, run, status):
 def _apply(page, job, profile, skills, run, status):
     """Returns ('applied'|'dry_run', note). Raises NeedAnswers / NeedsYou."""
     url, kind = normalize(job["url"])
-    if re.search(ACCOUNT_SITES, url, re.I):
+    make = bool(run.get("make_accounts")) and not run.get("dry_run")   # setting: the bot makes and uses an account for you where a site wants one
+    if re.search(ACCOUNT_SITES, url, re.I) and not make:
         _show(page, url, run)
         raise NeedsYou("this site needs an account / login - apply yourself")
     ctx = page.context
@@ -308,11 +475,57 @@ def _apply(page, job, profile, skills, run, status):
     if (re.search(CLOSED_RX, body, re.I) or re.search(CLOSED_URL, page.url, re.I)) and len(forms.extract(page)) < 3:
         return "skipped", "job removed / closed"
     profile = tailor.profile_for(page, job, profile, run, skills)   # setting "tailor_cv": a CV for this job
+    title = (job.get("title") or "").strip()
+    if title and not re.match(r"https?://", title) and (job.get("source") or "") != "manual":
+        profile = dict(profile, _job_title=title[:150])   # for "Which position are you applying for?"
 
     state, notes, opened = {}, [], 0
-    learn, looked = run.get("self_learn", True), set()
-    for step in range(10):
+    learn, looked, entered, hopped, waited, pressed = run.get("self_learn", True), set(), 0, set(), False, None
+    sent_once = False   # Send was clicked already: after that the bot never starts the application a second time
+    for step in range(12):
+        if make and entered < 3 and _login_page(page):
+            # a login or a sign-up stands before the form: the bot uses (or makes) your account for this site
+            entered += 1
+            page = accounts.enter(page, profile, run, status)
+            if not has_form(forms.extract(page)):
+                page.goto(url, wait_until="domcontentloaded", timeout=45000)   # back to the job, logged in now
+                page.wait_for_timeout(3000)
+                forms.dismiss_cookies(page)
+            continue
+        if not make and _login_page(page):
+            # a login is not an application form: the bot does not fill it in (and never types a password without the setting)
+            raise NeedsYou("site asks for a login / password")
         fields = forms.extract(page)
+        if not has_form(fields) and not waited:
+            # a form that is built a moment after the page ("Das Formular wird geladen ..."): look once more before deciding
+            waited = True
+            try:
+                late = re.search(r"wird geladen|loading|lädt|einen moment|please wait", page.evaluate("() => document.body.innerText.slice(0, 3000)"), re.I)
+            except Exception:
+                late = None
+            if late or len(page.frames) > 1:
+                page.wait_for_timeout(5000)
+                fields = forms.extract(page)
+        if pressed and has_form(fields) and run.get("own_model", True):
+            # the button the fixed rules pressed did open the form: one more real example for the bot's own model
+            try:
+                brain.learn("button", db.host(url) + "|" + pressed.lower(), brain.button_feats(pressed), 1)
+            except Exception:
+                pass
+        pressed = None
+        if sent_once and not has_form(fields):
+            raise NeedsYou("Send was clicked and the site went on to another page without saying that it took the application - "
+                           "it is probably sent. Look at the open tab (and your e-mail) before you send it again")
+        if not has_form(fields):
+            b0 = page.evaluate(BUTTONS_JS)
+            inside = framed_form(page) if (opened or not (b0["open"] or b0["next"])) else None
+            if inside and inside not in hopped:
+                hopped.add(inside)
+                status("the form is inside a frame - opening it directly")
+                page.goto(inside, wait_until="domcontentloaded", timeout=45000)
+                page.wait_for_timeout(3000)
+                forms.dismiss_cookies(page)
+                continue
         if not has_form(fields):
             b = page.evaluate(BUTTONS_JS)
             # what the bot learned for this site goes first; when the fixed wordings lead nowhere, it looks further by itself
@@ -321,24 +534,35 @@ def _apply(page, job, profile, skills, run, status):
                 if found:
                     page = found
                     continue
+            reason = why_no_form(page) if (opened >= 3 or not (b["open"] or b["next"])) else None
+            if make and entered < 3 and reason and "account" in reason:
+                entered += 1
+                page = accounts.enter(page, profile, run, status)
+                page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                page.wait_for_timeout(3000)
+                forms.dismiss_cookies(page)
+                opened = 0
+                continue
             if opened >= 3:
-                raise NeedsYou("could not find the application form" + (f" - this company also takes applications by e-mail: {b['mail'][:80]}" if b.get("mail") else ""))
+                raise NeedsYou(why_no_form(page) or "could not find the application form" + (f" - this company also takes applications by e-mail: {b['mail'][:80]}" if b.get("mail") else ""))
             if not b["open"] and not b["next"]:
                 if b.get("mail"):
                     raise NeedsYou(f"this company takes applications by e-mail only ({b['mail'][:80]}) - there is no form to fill; "
                                    "write to that address yourself")
-                if any(f is not page.main_frame and re.search(ACCOUNT_SITES, f.url or "", re.I) for f in page.frames):
-                    raise NeedsYou("this site needs an account / login - apply yourself")
-                raise NeedsYou("no application form or Apply button found")
+                raise NeedsYou(why_no_form(page) or "no application form or Apply button found")
             opened += 1
             before = len(ctx.pages)
             if b["openHref"] and b["openHref"].startswith("http"):
-                if re.search(ACCOUNT_SITES, b["openHref"], re.I):
+                if re.search(ACCOUNT_SITES, b["openHref"], re.I) and not make:
                     _show(page, b["openHref"], run)
                     raise NeedsYou("apply link goes to a site that needs an account")
                 page.goto(b["openHref"], wait_until="domcontentloaded", timeout=45000)
             else:
                 btn = page.locator(f'[data-jbb="{b["open"] or b["next"]}"]').first
+                try:
+                    pressed = re.sub(r"\s+", " ", btn.inner_text(timeout=2000) or "").strip(" !.›»→>")[:60] if b["open"] else None
+                except Exception:
+                    pressed = None
                 try:
                     btn.scroll_into_view_if_needed(timeout=3000)
                     btn.click(timeout=5000)
@@ -349,9 +573,9 @@ def _apply(page, job, profile, skills, run, status):
                 page = ctx.pages[-1]
                 page.wait_for_load_state("domcontentloaded")
                 page.wait_for_timeout(2000)
-            if re.search(ACCOUNT_SITES, page.url, re.I):
+            if re.search(ACCOUNT_SITES, page.url, re.I) and not make:
                 raise NeedsYou("apply link goes to a site that needs an account")
-            if page.locator('input[type=password]').count() and not has_form(forms.extract(page)):
+            if page.locator('input[type=password]').count() and not has_form(forms.extract(page)) and not make:
                 raise NeedsYou("site asks for a login / password")
             forms.dismiss_cookies(page)
             continue
@@ -365,6 +589,15 @@ def _apply(page, job, profile, skills, run, status):
             raise NeedsYou("captcha was not solved in time (form is filled - open the link and finish)")
 
         b = page.evaluate(BUTTONS_JS)
+        sent_with = None
+        if not b["submit"] and not b["next"] and learn:
+            # no Send button by the fixed wordings: the one submit button of the form itself, remembered for this site once it worked
+            try:
+                alt = page.evaluate(SEND_JS, db.recall(db.host(page.url), "send")[0])
+            except Exception:
+                alt = None
+            if alt:
+                b["submit"], sent_with = alt["id"], alt["text"]
         if b["submit"]:
             if run.get("dry_run"):
                 return "dry_run", "form filled, NOT submitted (dry run). " + "; ".join(notes)[:300]
@@ -373,16 +606,24 @@ def _apply(page, job, profile, skills, run, status):
                 page.wait_for_timeout(4000)
                 if btn.is_disabled():
                     raise NeedsYou("submit button is disabled (missing field or captcha). " + page.evaluate(ERRORS_JS)[:200])
-            before_url = page.url
+            before_url, before_ok = page.url, is_success(page)
+            try:
+                before_body = page.evaluate("() => document.body.innerText.slice(-6000)")
+            except Exception:
+                before_body = ""
             btn.click(timeout=8000)
+            sent_once = True
             for attempt in range(2):
                 for _ in range(8):
                     page.wait_for_timeout(1500)
-                    if is_success(page):
+                    if sent(page, before_ok):
                         try:  # the site that took the application, for the "applied where" list
                             db.set_job(job["id"], site=re.sub(r"^www\.", "", page.url.split("/")[2]))
                         except Exception:
                             pass
+                        if sent_with and db.remember(db.host(before_url), "send", sent_with):
+                            db.log(f"LEARNED: on {db.host(before_url)} the form is sent with \"{sent_with}\" - the bot found that out by itself")
+                            db.improved(f"found by itself: on {db.host(before_url)} the form is sent with \"{sent_with}\" - no fixed rule knew that wording")
                         return "applied", "; ".join(notes)[:300]
                 # sending the form can bring up a captcha puzzle: that one is for you, the bot only waits
                 if attempt or not page.evaluate(forms.CAPTCHA_JS):
@@ -404,7 +645,7 @@ def _apply(page, job, profile, skills, run, status):
                         page.locator(f'[data-jbb="{again["submit"]}"]').first.click(timeout=8000)
                 for _ in range(14):
                     page.wait_for_timeout(1500)
-                    if is_success(page):
+                    if sent(page, before_ok):
                         try:
                             db.set_job(job["id"], site=re.sub(r"^www\.", "", page.url.split("/")[2]))
                         except Exception:
@@ -412,8 +653,16 @@ def _apply(page, job, profile, skills, run, status):
                         return "applied", ("; ".join(notes) + "; security code entered")[:300]
                 raise NeedsYou("the security code was typed in but the site did not confirm (wrong or old code?) - look at the open tab: " + page.evaluate(ERRORS_JS)[:160])
             err = page.evaluate(ERRORS_JS)
+            if learn and err:
+                qids = ask_missing(err, job, profile, skills)
+                if qids:
+                    raise NeedAnswers(qids)
             body = page.evaluate("() => document.body.innerText.slice(-6000)")
-            m = re.search(SITE_ERROR_RX, err + " \n" + body, re.I)
+            m = None if missing_fields(err) else re.search(SITE_ERROR_RX, err, re.I)
+            if not m and not missing_fields(err):
+                m = re.search(SITE_ERROR_RX, body, re.I)
+                if m and m.group(0) in before_body:
+                    m = None   # it stood there before Send was clicked (a help text, the footer): not an answer to it
             if m:
                 # the site itself says that sending went wrong and to try again: once more, after a pause
                 said = re.sub(r"\s+", " ", m.group(0))[:120]
@@ -427,7 +676,7 @@ def _apply(page, job, profile, skills, run, status):
                         pass
                     for _ in range(10):
                         page.wait_for_timeout(1500)
-                        if is_success(page):
+                        if sent(page, before_ok):
                             return "applied", ("; ".join(notes) + "; sent at the second try")[:300]
                 raise NeedsYou(f"the site answered with an error of its own when the application was sent (\"{said}\") - tried twice. "
                                "The form is filled: press Send yourself in the open tab")
