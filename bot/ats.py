@@ -481,7 +481,7 @@ def _apply(page, job, profile, skills, run, status):
 
     state, notes, opened = {}, [], 0
     learn, looked, entered, hopped, waited, pressed = run.get("self_learn", True), set(), 0, set(), False, None
-    sent_once = False   # Send was clicked already: after that the bot never starts the application a second time
+    sent_once, sent_labels = False, set()   # Send was clicked already: after that the bot never starts the application a second time
     for step in range(12):
         if make and entered < 3 and _login_page(page):
             # a login or a sign-up stands before the form: the bot uses (or makes) your account for this site
@@ -513,6 +513,12 @@ def _apply(page, job, profile, skills, run, status):
             except Exception:
                 pass
         pressed = None
+        if sent_once and has_form(fields):
+            here = {f["label"] for f in fields if f.get("label")}
+            if here and len(here & sent_labels) >= 0.6 * len(here):
+                # not a next step: the same form again, after Send and without a word from the site
+                raise NeedsYou("Send was clicked and the site shows the same form again without saying whether it took the application - "
+                               "it may be sent. Look at the open tab (and your e-mail) before you send it again")
         if sent_once and not has_form(fields):
             raise NeedsYou("Send was clicked and the site went on to another page without saying that it took the application - "
                            "it is probably sent. Look at the open tab (and your e-mail) before you send it again")
@@ -612,7 +618,7 @@ def _apply(page, job, profile, skills, run, status):
             except Exception:
                 before_body = ""
             btn.click(timeout=8000)
-            sent_once = True
+            sent_once, sent_labels = True, {f["label"] for f in fields if f.get("label")}
             for attempt in range(2):
                 for _ in range(8):
                     page.wait_for_timeout(1500)

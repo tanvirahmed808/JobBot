@@ -244,14 +244,17 @@
   <section id="tab-profile">
     <h2>Documents</h2>
     <div class="grid">
-      <label class="f">CV (PDF or DOCX)<input type="file" accept=".pdf,.docx,.txt" onchange="upload('cv_path', this).then(ok => { if (ok) { show('setup'); analyze(); } })"><span id="f_cv_path" class="hint"></span></label>
+      <label class="f">CV for all countries (PDF or DOCX)<input type="file" accept=".pdf,.docx,.txt" onchange="upload('cv_path', this).then(ok => { if (ok) { loadCvs(); show('setup'); analyze(); } })"><span id="f_cv_path" class="hint"></span></label>
       <label class="f">Cover letter (PDF)<input type="file" accept=".pdf,.doc,.docx" onchange="upload('cover_letter_path', this)"><span id="f_cover_letter_path" class="hint"></span></label>
       <label class="f">Introduction video (optional). Attached where a form has an upload field for a video.<input type="file" accept=".mp4,.mov,.m4v,.webm" onchange="upload('intro_video_path', this)"><span id="f_intro_video_path" class="hint"></span></label>
     </div>
     <h2>Which CV for which country</h2>
-    <p class="hint">A country without a file of its own gets your usual CV (above). The countries come from the "Search &amp; countries" tab; you can add another one here.</p>
+    <p class="hint">First choose who the CV is for, then the file. "All countries" is the CV every job gets - except jobs in a country that has a CV of its own in the list below.</p>
+    <div class="row" style="margin:8px 0;align-items:center;gap:10px"><b>This CV is for</b>
+      <select id="cvFor" style="max-width:260px" onchange="$('cvCountry').style.display = this.value === '+' ? '' : 'none'"></select>
+      <input id="cvCountry" placeholder="Country, e.g. Austria" style="max-width:220px;display:none">
+      <input type="file" id="cvOther" accept=".pdf,.docx,.doc" onchange="addCv(this)"> <span id="cvMsg" class="hint"></span></div>
     <div id="cvs"></div>
-    <div class="row" style="margin-top:8px"><input id="cvCountry" placeholder="Another country, e.g. Austria" style="max-width:240px"> <input type="file" id="cvOther" accept=".pdf,.docx,.doc" onchange="setCv($('cvCountry').value, this)"> <span id="cvMsg" class="hint"></span></div>
     <h2>Your details and standard answers</h2>
     <div class="grid" id="profile"></div>
     <h2>Languages</h2>
@@ -524,10 +527,19 @@ function savePortals() { const list = [...$("portals").querySelectorAll(".card")
   c.querySelectorAll("[data-p]").forEach(i => o[i.dataset.p] = i.type === "checkbox" ? i.checked : i.type === "number" ? Number(i.value) : i.value.trim()); return o; }).filter(o => o.search_url);
   save("portals", list, "sv_portals"); }
 function showCvs(r) { if (!r || !r.cvs) return;
-  $("cvs").innerHTML = r.cvs.map((c, i) => `<div class="row" style="margin:6px 0;align-items:center;gap:10px"><b style="min-width:150px">${esc(c.country)}</b>
+  const sel = $("cvFor"), was = sel.value || "*";
+  sel.innerHTML = '<option value="*">All countries (the usual CV)</option>' + r.cvs.map(c => `<option value="${esc(c.country)}">Only ${esc(c.country)}</option>`).join("") + '<option value="+">Another country ...</option>';
+  sel.value = [...sel.options].some(o => o.value === was) ? was : "*"; $("cvCountry").style.display = sel.value === "+" ? "" : "none";
+  $("cvs").innerHTML = `<div class="row" style="margin:6px 0;align-items:center;gap:10px"><b style="min-width:150px">All countries</b>
+    <span style="min-width:230px">${r.usual ? esc(r.usual) : '<span class="hint">no CV yet</span>'}</span><span class="hint">every job, unless its country is listed below with a file</span></div>` + r.cvs.map((c, i) => `<div class="row" style="margin:6px 0;align-items:center;gap:10px"><b style="min-width:150px">${esc(c.country)}</b>
     <span style="min-width:230px">${c.file ? esc(c.file) : '<span class="hint">usual CV' + (r.usual ? " (" + esc(r.usual) + ")" : "") + "</span>"}</span>
     <input type="file" accept=".pdf,.docx,.doc" data-c="${esc(c.country)}" onchange="setCv(this.dataset.c, this)">
-    ${c.file ? `<button class="ghost" data-c="${esc(c.country)}" onclick="setCv(this.dataset.c, null)">Use the usual CV</button>` : ""}</div>`).join("") || '<p class="hint">No country yet.</p>'; }
+    ${c.file ? `<button class="ghost" data-c="${esc(c.country)}" onclick="setCv(this.dataset.c, null)">Use the usual CV</button>` : ""}</div>`).join(""); }
+async function addCv(input) { const v = $("cvFor").value;
+  if (v === "*") { const ok = await upload("cv_path", input); input.value = ""; $("cvMsg").textContent = ok ? "Saved: for all countries" : ""; if (ok) loadCvs(); return; }
+  const country = v === "+" ? $("cvCountry").value.trim() : v;
+  if (!country) { $("cvMsg").textContent = "Write the country first."; input.value = ""; return; }
+  setCv(country, input); }
 async function loadCvs() { try { showCvs(await api("/api/cvs")); } catch (e) {} }
 async function setCv(country, input) { const fd = new FormData(); fd.append("country", (country || "").trim());
   if (input) { if (!input.files.length) return; fd.append("file", input.files[0]); }
