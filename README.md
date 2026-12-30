@@ -212,13 +212,23 @@ Germany. A job without a place gets the usual CV.
 
 ## Answer new questions by itself (setting, OFF unless you switch it on)
 
-A question nobody answered yet normally stops the job until you answer it. With "Answer new questions by itself" the
-bot uses YOUR defaults for three kinds of question: a yes/no about your experience ("Do you have experience with X?"),
-"how many years of experience with X" for an X that is not in the Skills list, and a question that wants a written
-answer. Each default is your own setting (empty = ask me). Never by default: work permit, visa, citizenship,
-convictions, health, salary, dates, consents, languages, where you live, and any list of other answers - those are
-still asked once and remembered. Every answer given this way is in the Improvements list and on the Questions tab,
-where you can change it. On the real history (189 questions) the defaults cover about a quarter of the questions.
+A question nobody answered yet normally stops the job until you answer it. Switch it on with the tick box next to Start
+(or in Settings). The answer then comes from what you told the bot:
+
+- **Experience with X**: X is in your Skills or in one of your CVs - Yes. Nothing of it is there - No, or 0 years. Only
+  something close to it (healthcare, and a hospital system in the CV), half of a list, or project management and the like -
+  you are asked. A field of work takes the years of its skills ("databases" = SQL Server). `auto_experience` = Yes or No
+  sends that answer every time instead; `auto_years` is the number for years the bot cannot tell.
+- **The same fact in other words** (non-compete, government employee): your earlier answer.
+- **"If yes, which ones?"** after a question answered with No: N/A.
+- **"Why this job?" / "about yourself"**: a few sentences from your profile, or your own text (`auto_text`).
+
+Never this way: work permit, visa, citizenship, convictions, health, salary, dates, consents, languages. Those are answered
+from the profile or asked once. Every answer given this way is in the Improvements list and on the Questions tab, where you
+can change it. With the setting off, the Questions tab has these answers filled in already: check them and press Save.
+
+LinkedIn Easy Apply: when LinkedIn stays on a step, a box it needs was not marked as required. The bot then fills (or asks)
+every empty box and tries once more; if it still stays, the job's note says which box and what LinkedIn says.
 
 ## Remote jobs only (Search & countries)
 

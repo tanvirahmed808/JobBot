@@ -867,6 +867,8 @@ def _session(p):
                 db.log(f"discovery finished: {found} new job(s)")
                 continue
 
+            if run.get("auto_answer"):
+                forms.answer_open(run, config.get("profile"), config.get("skills"))
             n = db.requeue_answered()  # every question of a waiting job is answered -> back in the queue
             if n:
                 db.log(f"{n} job(s) have all their answers now - back in the queue")

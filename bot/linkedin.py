@@ -94,8 +94,20 @@ MODAL_JS = r"""
   if (m) m.setAttribute('data-jbroot', '1');
   const btns = m ? [...m.querySelectorAll('button')].map(b => (b.innerText || '').trim()).filter(Boolean) : [];
   const sent = all.some(t => /application was sent|application sent|Bewerbung wurde gesendet|Bewerbung gesendet/i.test(t));
-  const err = m ? [...m.querySelectorAll('[role=alert], .artdeco-inline-feedback--error')].map(e => (e.innerText || '').trim()).filter(Boolean).join(' | ') : '';
-  return { open: !!m, btns, limit, sent, err, text: m ? (m.innerText || '').replace(/\s+/g, ' ').slice(0, 400) : '' };
+  const said = new Set();
+  const flat = e => (e.innerText || '').replace(/\s+/g, ' ').trim();
+  const by = e => (e.getAttribute('aria-errormessage') || e.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean).map(i => document.getElementById(i)).filter(Boolean).map(flat).join(' ');
+  const name = e => ((e.labels && e.labels[0] && flat(e.labels[0])) || e.getAttribute('aria-label') || e.name || '').slice(0, 120);
+  let values = '', empty = [];
+  if (m) {
+    m.querySelectorAll('[role=alert], .artdeco-inline-feedback--error, [id*="error" i], [data-test-form-element-error-messages]').forEach(e => { if (flat(e)) said.add(flat(e)); });
+    m.querySelectorAll('[aria-invalid="true"]').forEach(e => { const t = by(e); said.add((name(e) + (t ? ': ' + t : ' is not accepted')).trim()); });
+    const ins = [...m.querySelectorAll('input:not([type=hidden]):not([type=file]), select, textarea')].filter(e => e.getClientRects().length);
+    values = ins.map(e => /radio|checkbox/.test(e.type) ? +e.checked : e.value).join('\x1f');
+    empty = ins.filter(e => !/radio|checkbox/.test(e.type) && !e.value).map(name).filter(Boolean).slice(0, 6);
+  }
+  const text = m ? flat(m) : '';
+  return { open: !!m, btns, limit, sent, err: [...said].join(' | ').slice(0, 400), text: text.slice(0, 400), page: text + '\x1f' + values, empty };
 }
 """
 
@@ -469,7 +481,7 @@ def apply(page, job, profile, skills, run, status):
     if not st or not st["open"]:
         raise NeedsYou("Easy Apply window did not open")
 
-    state, notes, last_fp, same = {}, [], None, 0
+    state, notes, same = {}, [], 0
     for step in range(20):
         st = page.evaluate(MODAL_JS)
         if st["limit"]:
@@ -492,6 +504,7 @@ def apply(page, job, profile, skills, run, status):
                 notes.append("uploaded your CV to LinkedIn")
         page.wait_for_timeout(600)
         st = page.evaluate(MODAL_JS)
+        asked = st["page"]
         if any(b in SUBMIT for b in st["btns"]):
             if run.get("dry_run"):
                 _discard(page)
@@ -509,15 +522,29 @@ def apply(page, job, profile, skills, run, status):
                            f"window says: {st['text'][:150]})")
         page.wait_for_timeout(2000)
         s2 = page.evaluate(MODAL_JS)
-        fp = s2["text"]
-        same = same + 1 if fp == last_fp else 0
-        last_fp = fp
-        if s2["err"] and same >= 1:
-            _discard(page)
-            raise NeedsYou("LinkedIn rejected an answer: " + s2["err"][:200])
-        if same >= 3:
-            _discard(page)
-            raise NeedsYou("stuck on an Easy Apply step")
+        # the whole page with what stands in its boxes, before and after Next: only then it is the same page
+        for _ in range(3):
+            if s2["page"] != asked or s2["err"] or s2["sent"] or not s2["open"]:
+                break
+            page.wait_for_timeout(1000)   # slow to turn the page
+            s2 = page.evaluate(MODAL_JS)
+        stays = s2["open"] and (s2["page"] == asked or (bool(s2["err"]) and s2["text"][:200] == st["text"][:200]))
+        same = same + 1 if stays else 0
+        if not stays:
+            state.pop("insist", None)
+            continue
+        if same == 1:
+            # LinkedIn does not go on. A box it needs is often not marked as required, and was left empty: this time none is.
+            state["insist"] = True
+            db.log(f"Easy Apply: LinkedIn stays on step {step + 1}" + (f" and says: {s2['err'][:200]}" if s2["err"] else "") + " - filling every empty box, then once more")
+            continue
+        db.log("Easy Apply stuck: " + (page.evaluate("() => { const m = document.querySelector('[data-jbroot]'); return m ? m.outerHTML.replace(/\\s+/g, ' ') : ''; }") or "")[:6000], "debug")
+        _discard(page)
+        if s2["err"]:
+            raise NeedsYou("LinkedIn rejected an answer: " + s2["err"][:300])
+        missed = [n for n in notes if n.startswith("could not fill")]
+        raise NeedsYou("stuck on an Easy Apply step" + (f"; empty: {', '.join(s2['empty'])}"[:260] if s2["empty"] else "")
+                       + (f"; {missed[-1]}"[:200] if missed else "") + f"; the window says: {s2['text'][:160]}")
     _discard(page)
     raise NeedsYou("too many Easy Apply steps")
 

@@ -6,7 +6,7 @@ answered in the dashboard)  3) unknown -> the bot ASKS you (never guesses).
 import datetime as dt
 import re
 
-from . import db
+from . import cvparse, db
 
 LEVELS = ["none", "a1", "a2", "b1", "b2", "c1", "c2", "native"]
 LEVEL_PATTERNS = {
@@ -321,6 +321,13 @@ CITIES = [["munich", "münchen"], ["cologne", "köln"], ["nuremberg", "nürnberg
           ["copenhagen", "kopenhagen"], ["stockholm"], ["new york"], ["dubai"], ["lahore"], ["karachi"], ["islamabad"]]
 
 
+US_STATES = """alabama alaska arizona arkansas california colorado connecticut delaware florida georgia hawaii idaho illinois indiana iowa kansas
+kentucky louisiana maine maryland massachusetts michigan minnesota mississippi missouri montana nebraska nevada ohio oklahoma oregon pennsylvania
+tennessee texas utah vermont virginia washington wisconsin wyoming""".split() + ["new hampshire", "new jersey", "new mexico", "north carolina", "north dakota",
+             "rhode island", "south carolina", "south dakota", "west virginia", "washington dc", "washington d.c.", "nj", "tx", "nyc", "bay area", "dallas",
+             "houston", "austin", "chicago", "atlanta", "boston", "seattle", "san francisco", "los angeles", "denver", "phoenix", "charlotte"]
+
+
 def _names(table, name):
     name = (name or "").strip().lower()
     for row in table:
@@ -334,8 +341,8 @@ def lives_in(q, p):
     if re.search(r"outside|außerhalb|other than|ausland|abroad|\beu\b|europ|region|\barea\b|umgebung|nähe|\bnear|within|radius|"
                  r"\bkm\b|miles|commut|pendel", q):
         return None
-    m = re.search(r"(?:\blive|\bliving|\bresid\w+|\bbased|\blocated|wohnsitz|wohnhaft|\bleben sie|\blebst du|\bwohnen sie|\bwohnst du)\b"
-                  r"(?:\s+(?:derzeit|aktuell|currently|presently|momentan|permanently))?\s+(?:in|im)\s+(?:the |der |den )?"
+    m = re.search(r"(?:\blive|\bliving|\bresid\w+|\bbased|\blocated|\blocal|wohnsitz|wohnhaft|\bleben sie|\blebst du|\bwohnen sie|\bwohnst du)\b"
+                  r"(?:\s+(?:derzeit|aktuell|currently|presently|momentan|permanently))?\s+(?:in|im|to)\s+(?:the |der |den )?"
                   r"([a-zäöüß. -]+?)\s*(?:[?.,;!]|$|\s(or|oder|and|und)\s)", q)
     if not m:
         return None
@@ -345,6 +352,9 @@ def lives_in(q, p):
     for table, mine in ((COUNTRIES, p.get("country")), (CITIES, p.get("city"))):
         if any(place in row for row in table):
             return (place in _names(table, mine)) if (mine or "").strip() else None
+    if place in US_STATES:   # a place in the United States: not yours when you live in another country
+        home = _names(COUNTRIES, p.get("country"))
+        return False if home and "usa" not in home and any(home & set(row) for row in COUNTRIES) else None
     own = {(p.get("country") or "").strip().lower(), (p.get("city") or "").strip().lower()} - {""}
     return True if place in own else None
 
@@ -457,7 +467,7 @@ def _yn_rules(p):
          r"aufenthaltstitel|berechtigt.{0,30}arbeiten", permit),
         (r"eu[- ]?(citizen|bürger|staatsbürger)|citizen of (the )?(eu\b|european)", lambda q: bool(p.get("eu_citizen"))),
         (RELOCATE_RX, relocate),
-        (r"wohnsitz|wohnhaft|\b(live|living|reside|residing|based|located) in\b|resid(ent|ence) in|\b(leben|wohnen) sie\b|\b(lebst|wohnst) du\b",
+        (r"wohnsitz|wohnhaft|\b(live|living|reside|residing|based|located) in\b|\blocal to\b|resid(ent|ence) in|\b(leben|wohnen) sie\b|\b(lebst|wohnst) du\b",
          lambda q: lives_in(q, p)),
         # willing to work on-site / hybrid. How far away you live is another question.
         (r"vor ort|on[- ]?site|in[- ]office|(from|at|in|to) (our|the) .{0,30}office|office attendance|in[- ]person|\bbüro|\bhybrid|commut|pendeln|präsenz", onsite),
@@ -518,6 +528,13 @@ def yes_no(ql, p):
     grown = adult(ql, p)
     if grown is not None:
         return grown
+    # "authorized to work in the US without restriction?": who has no permit at all has none of that kind either.
+    # "... without sponsorship?" stays a question for you.
+    if not p.get("work_permit") and not re.search(r"sponsor|visa|visum", ql) and not p.get("eu_citizen") and ql.count("?") <= 1 and re.search(
+            r"\b(are|do|sind|bist)\b.{0,40}\b(authori[sz]ed|eligible|permitted|entitled|right|authori[sz]ation|berechtigt)\b.{0,60}\b(work|arbeiten)\b.{0,80}"
+            r"\b(without|ohne)\b.{0,40}\b(restrictions?|limitations?|einschränkung\w*)\b", ql) \
+            and not re.search(r"\b(not|need|require|if|or)\b(?! future)", re.sub(r"restrictions? or \w+", "", ql)):
+        return False
     rules = _yn_rules(p)
     POOL_I, PRIVACY, EXPERIENCE, RELOCATE, LIVES, ONSITE = (YN_NAMES.index(n) for n in
                                                            ("pool", "privacy", "experience", "relocate", "lives", "onsite"))
@@ -931,7 +948,7 @@ ASK_ALWAYS = re.compile(
     r"salary|gehalt|compensation|\bctc\b|\bpay\b|verg\u00fctung|notice|k\u00fcndigungsfrist|start date|eintritt|available from|verf\u00fcgbar|"
     r"pass ?wor[dt]|kennwort|drug|background|non-?compete|employee|mitarbeiter|besch\u00e4ftigt|employed|worked (for|at|here)|"
     r"interview|relative|verwandt|agree|consent|einwillig|zustimm|stimme|datenschutz|privacy|terms|\bagb\b|licen[cs]e|certif|zertifi|"
-    r"degree|abschluss|bachelor|master|ph\.?d|speak|language|sprach|kenntnisse|\blive\b|located|based|wohn|relocat|umzug|commut|"
+    r"degree|abschluss|bachelor|master|ph\.?d|speak|language|sprach|kenntnisse|\blive\b|located|(?<!-)\bbased|wohn|relocat|umzug|commut|"
     r"on-?site|travel|reise|clearance|age\b|alter\b|birth|geburt", re.I)
 YES_OPTION = re.compile(r"^\W*(yes|ja|oui|s[i\u00ed]|true)\W*$", re.I)
 NO_OPTION = re.compile(r"^\W*(no|nein|non|false)\W*$", re.I)
@@ -940,31 +957,227 @@ ABOUT_WORK = re.compile(r"experience|erfahrung|worked (with|on|in)|hands-on|fami
 YEARS_OF = re.compile(r"how many years|years of [\w /&.+#-]{0,40}experience|wie viele jahre|jahre [\w ]{0,30}erfahrung", re.I)
 
 
-def default_answer(label, kind, labels, run):
-    """Your default for a question nobody answered yet, or None (= ask you). Only three kinds of question, and never
-    one of ASK_ALWAYS: (1) yes/no about your experience -> "auto_yes_no"; (2) years of experience with something that
-    is not in the Skills list -> "auto_years"; (3) a written answer -> "auto_text"."""
+# what a question about experience is NOT about: the words around its subject
+ABOUT_FILLER = FILLER | set("""hands-on hands on practical proven strong solid deep direct commercial industry industries technical production environment
+environments any of following technologies technology tools tool such like including include e.g for from this that these those
+role roles position using used use worked work working building build built developing develop developed design designed designing implementing implemented
+implement deployed deploying deploy delivering delivered creating created maintaining writing familiar familiarity proficient proficiency knowledge
+skills skill comfortable similar equivalent related based level projects project systems system software solutions solution applications application
+data development engineering engineer developer required yes no been ever we our us i my me it its as by be was were will would can could if so
+other own product real world real-world end to end end-to-end large scale large-scale select one please answer used least years' year's yrs how's
+erfahrung kenntnisse praktische gearbeitet im in der die das von einem einer eines den dem auf für bei ist""".split())
+# words that name nothing although they are written with a capital letter
+NO_NAME = set("""do does did have has had are is was were can could will would how what which when where who why if in the a an please describe tell
+yes no required optional number years year experience hands-on hands i you your we our and or with for of to as on at from this that not
+hast haben sind bist kannst können wie wo was welche welcher wann warum ihre ihr sie du der die das ein eine erfahrung jahre jahren""".split())
+# a field of work that is covered by skills with other names. Knowing SQL Server for 8 years IS 8 years with databases.
+CATEGORIES = [
+    (r"(relational |sql )?(databases?|dbms|rdbms|database (development|management|design|systems?))|datenbank(en)?", r"\bsql\b|postgres|mysql|oracle|mongo|mariadb|sqlite|redis"),
+    (r"front-?\s?end( (development|technologies|frameworks?))?", r"angular|react|vue|blazor|javascript|typescript|html"),
+    (r"back-?\s?end( (development|technologies|frameworks?))?", r"\.net|c#|java\b|node|python|spring|django|\bphp\b"),
+    (r"(public )?cloud( (computing|platforms?|services|technologies|infrastructure))?", r"azure|\baws\b|\bgcp\b|google cloud"),
+    (r"web( |-)?(development|applications?|apps?)", r"asp\.net|angular|react|vue|javascript|html|blazor"),
+]
+# fields of work that go by several names: when only a neighbour stands in the CV, the bot cannot tell and asks
+NEAR = [r"health|hospital|medical|clinic|patient|pharma", r"financ|bank|fintech|insur|trading|payment|invest|loan|stock", r"government|public sector|ministry|federal",
+        r"\bai\b|\bllms?\b|machine learning|\bml\b|data scien|\bgpt|agent", r"\berp\b|\bsap\b|\bcrm\b|accounting|inventory", r"cloud|azure|\baws\b|\bgcp\b",
+        r"test|\bqa\b|quality", r"architect", r"education|school|e-?learning|universit", r"retail|e-?commerce|shop|sales"]
+
+
+def _in(term, text):
+    """Does this text name the term as a whole? "Java" is not in "JavaScript"; "API" is in "APIs"."""
+    t = re.escape(term.lower().strip())
+    return bool(re.search(r"(?<![\w#+])" + t + r"(?:s|es)?(?![\w#+])", text)) or (
+        len(term) > 4 and term.lower().endswith("s") and bool(re.search(r"(?<![\w#+])" + re.escape(term.lower()[:-1]) + r"(?![\w#+])", text)))
+
+
+def subject(label):
+    """What a question about experience is about: (names, words). names: products and technologies (written with a capital
+    letter, or known from the catalogue of skills), words: everything else that is no filler."""
+    text = re.sub(r"\s+", " ", re.sub(BRACKET_MARK, " ", label or "")).strip()
+    text = re.sub(r"\b(e\.g\.|i\.e\.|etc\.?)", " ", text, flags=re.I)
+    names = []
+    for m in re.finditer(r"(?<![\w])[A-Z][\w+#./&-]*(?: (?:[A-Z][\w+#./&-]*|\d+(?:\.\d+)?\b))*", text):
+        parts = m.group(0).split()
+        while parts and parts[0].strip(".,-/").lower() in NO_NAME:
+            parts.pop(0)
+        while parts and parts[-1].strip(".,-/").lower() in NO_NAME:
+            parts.pop()
+        name = " ".join(parts).strip(".,-/ ")
+        if name and name.lower() not in ABOUT_FILLER and len(name) > 1:
+            names.append(name)
+    low = text.lower()
+    for known, rx, _, _ in cvparse.SKILL_RX:
+        if rx.search(low) and not any(rx.search(n.lower()) for n in names):
+            names.append(known)
+    rest = low
+    for n in names:
+        rest = rest.replace(n.lower(), " ")
+    words = [w for w in (x.strip(".-/'") for x in re.findall(r"[^\W\d_][\w+#./'-]*", rest)) if len(w) > 1 and w not in ABOUT_FILLER]
+    return names, words
+
+
+VENDORS = set("microsoft google amazon apache oracle ibm adobe open cloud web".split())
+SOFT = r"manag|leader|lead\b|consult|strateg|communicat|support|sales|marketing|agile|scrum|business|analy|technolog|planning|research|training|design|architect|industry|product\b"
+
+
+def evidence(label, skills, cv_text):
+    """Do your Skills and your CV say that you have worked with what the question is about?
+    True: it is there. False: nothing of it is there. None: part of it, or something close to it - you have to say."""
+    have = " ; ".join(n.lower() for n, y in (skills or {}).items() if str(y) not in ("0", "0.0", "")) + " ; " + re.sub(r"\s+", " ", cv_text or "").lower()
+    if len(re.sub(r"\W", "", cv_text or "")) < 300:
+        return None   # no readable CV: "it is not in there" would say nothing
+    names, words = subject(label)
+    low = question(label)
+    terms = names or words
+    if not terms:
+        return None
+    there = [t for t in terms if _in(t, have)]
+    if len(there) == len(terms):
+        gone = [w for w in words if not _in(w, have)] if names else []
+        if len(gone) >= 2 and len(gone) * 2 > len(words):
+            return None   # "security controls for an LLM application": LLM is in the CV, the rest is not
+        # all of it is there. Several loose words that only happen to stand somewhere in the CV are no proof.
+        return True if names or len(terms) <= 2 or re.search(r"\b" + r"\W+(?:\w+\W+){0,2}".join(re.escape(t) for t in terms), have) else None
+    if there:
+        return True if names and re.search(r"\bor\b|\boder\b|any of|such as|\blike\b|e\.g|z\.\s?b|similar", low) else None
+    parts = [w for t in names for w in re.findall(r"[^\W\d_][\w+#.]+", t) if w.lower() not in ABOUT_FILLER]
+    if any(_in(w, have) for w in parts if len(parts) > len(names) and w.lower() not in VENDORS):
+        return None   # "AI Strategy" with AI in the CV
+    if any(re.search(rx, " ".join(terms).lower()) and re.search(rx, have) for rx in NEAR):
+        return None   # healthcare, and a hospital system in the CV
+    # A product or technology you worked with stands in a CV. Project management, leading, consulting and the like often do not:
+    # that it is missing there proves nothing.
+    if not names or all(re.search(SOFT, n.lower()) for n in names) or re.search(r"manag|leader|sales|\bsell", " ".join(words)):
+        return None
+    return False
+
+
+def category_years(label, skills):
+    """Years with a whole field of work ("databases", "cloud"), from the skills that belong to it. None: no such field."""
+    ql = question(label)
+    m = (re.search(r"(?:experience|erfahrung)\w*\s+(?:do you (?:currently )?have |have you (?:got )?|haben sie |hast du )?(?:with|in|using|mit|of|on)\s+([\w /-]+?)\s*[?*.:]*\s*$", ql)
+         or re.search(r"(?:years|jahre) (?:of )?([\w /-]+?)[ -](?:experience|erfahrung)", ql))
+    what = norm(m.group(1) if m else "")
+    for rx, mine in CATEGORIES:
+        if what and re.fullmatch(rx, what):
+            got = [float(y) for n, y in (skills or {}).items() if re.search(mine, n.lower()) and re.fullmatch(r"\d+(\.\d+)?", str(y))]
+            return max(got) if got else None
+    return None
+
+
+# the same fact about you, asked in many wordings: one earlier answer of yours settles them all
+TOPICS = [re.compile(r"non-?\s?compet|non-?\s?solicit|wettbewerbsverbot", re.I), re.compile(r"government employee|employee of (the|a) (\w+ )?government|(federal|government|public) (employee|official|service)\b", re.I)]
+
+
+def same_fact(label, opts, asked):
+    """Your own earlier answer about the same fact ("are you bound by a non-compete?"), as an option of this form.
+    Only when all your earlier answers agree, and for a question that asks for the fact itself."""
+    ql = question(label)
+    yes, no = [o for o in opts if YES_OPTION.match(o)], [o for o in opts if NO_OPTION.match(o)]
+    if len(yes) != 1 or len(no) != 1 or re.search(r"\b(willing|agree|sign|accept|free (of|from)|without|not (bound|subject))\b|^if\b", ql):
+        return None
+    for rx in TOPICS:
+        if rx.search(ql):
+            said = {norm(a) for t, a in asked if rx.search(t) and not re.search(r"\b(willing|agree|sign|accept|free (of|from)|without|not (bound|subject))\b|^\W*if\b", t.lower())}
+            if said and said <= {"no", "nein"}:
+                return no[0]
+            if said and said <= {"yes", "ja"}:
+                return yes[0]
+    return None
+
+
+FOLLOW_UP = re.compile(r"^\W*(if|falls|wenn)\s+(yes|so|ja|applicable|you answered (yes|.yes.)|zutreffend|unsure)\b", re.I)
+WHY = re.compile(r"\bwhy\b.{0,60}\b(role|position|job|us|company|join\w*|apply\w*|interested|opportunity|team|work (at|for|with|here)|hire you|good fit|right (fit|person))\b|warum .{0,60}(bewirb|stelle|position|uns\b|job)|"
+                 r"what (interests|attracts|excites|motivates) you|tell us (a (bit|little) )?about (yourself|you\b)|about yourself|introduce yourself|"
+                 r"(good|right|great|strong) fit (for|as|at)|über (sich|dich)", re.I)
+
+
+def own_words(p, skills):
+    """A few true sentences about you, made only from your profile and Skills."""
+    title, years = str(p.get("current_title") or "").strip(), p.get("total_years")
+    top = [n for n, y in sorted((skills or {}).items(), key=lambda kv: -float(kv[1]) if re.fullmatch(r"\d+(\.\d+)?", str(kv[1])) else 0) if str(y) not in ("0", "")][:5]
+    if not years or not top:
+        return None
+    a = "an" if title[:1].lower() in "aeiou" and title else "a"
+    return (f"I am {a} {title} with" if title else "I have") + f" {years} years of professional experience, mainly with {', '.join(top[:-1])} and {top[-1]}. " \
+        "This position matches the work I have been doing, and I would be glad to tell you more about it in a conversation."
+
+
+def default_answer(label, kind, labels, run, profile=None, skills=None, cv_text="", asked=()):
+    """The answer to a question nobody answered yet, or None (= ask you). Only with the setting "auto_answer", and never
+    for one of ASK_ALWAYS. Where it comes from:
+    (1) experience with something: "auto_experience" = "cv" looks into your Skills and your CV - it is there: Yes, nothing
+        of it is there: No / 0 years, only something close to it: you are asked. ("Yes" / "No": that answer every time.)
+    (2) a fact you told before in other words (non-compete, government employee): the same answer
+    (3) years with something unknown to Skills and CV: "auto_years" if you set it
+    (4) a written answer: "auto_text", or for "why this job / about yourself" a few sentences from your profile.
+    asked: your earlier answers as [(question, answer)]."""
     if not (run or {}).get("auto_answer"):
         return None
     ql = question(label)
-    if not ql or ASK_ALWAYS.search(ql) or len(ql) > 400:
+    if not ql or len(ql) > 400:
         return None
     opts = [l.strip() for l in (labels or []) if l.strip() and not re.match(PLACEHOLDER, l, re.I)]
     if kind in ("select", "radio"):
+        told = same_fact(label, opts, asked)
+        if told:
+            return told
+    if ASK_ALWAYS.search(ql) or FOLLOW_UP.search(ql):
+        return None
+    mode = str(run.get("auto_experience") or "cv").strip().lower()
+    typed = str(run.get("auto_years") or "").strip()
+    typed = typed if re.fullmatch(r"\d{1,2}", typed) else None
+
+    def years():
+        y = category_years(label, skills)
+        if y is None and re.search(r"(years|jahre) (of )?(information technology|it|software|programming|coding) experience|experience .{0,20}\b(in|with) (information technology|it|programming|coding|software( development| engineering)?)\s*\W*$", ql):
+            y = (profile or {}).get("total_years") or None   # your profession as such
+            y = float(y) if y else None
+        if y is not None:
+            return f"{y:g}"
+        if mode != "cv":
+            return typed
+        return typed or ("0" if evidence(label, skills, cv_text) is False else None)
+
+    if kind in ("select", "radio"):
+        if YEARS_OF.search(ql) or re.search(r"how many years", ql):
+            y = years()
+            i = years_option(opts, float(y)) if y is not None else None
+            return opts[i] if i is not None else None
         yes, no = [o for o in opts if YES_OPTION.match(o)], [o for o in opts if NO_OPTION.match(o)]
-        want = str(run.get("auto_yes_no") or "").strip().lower()
-        if len(opts) == 2 and len(yes) == 1 and len(no) == 1 and want in ("yes", "no") and ABOUT_WORK.search(ql):
-            return yes[0] if want == "yes" else no[0]
-        return None   # a list of other answers: which one is yours cannot be known
+        if len(opts) != 2 or len(yes) != 1 or len(no) != 1 or not ABOUT_WORK.search(ql):
+            return None   # a list of other answers: which one is yours cannot be known
+        if mode in ("yes", "no"):
+            return yes[0] if mode == "yes" else no[0]
+        if re.search(NEG, ql) or re.search(r"\bif (yes|so|no)\b", ql):
+            return None
+        seen = evidence(label, skills, cv_text)
+        if re.search(r"\bsales\b|\bsell", ql) or seen and (re.search(r"\d+\s*\+?\s*(years?|jahre)", ql) or re.search(NOT_OWN_WORK, ql)):
+            return None   # it is in your CV, but for how long, or as whose lead, only you know
+        return None if seen is None else yes[0] if seen else no[0]
     if kind == "text" and YEARS_OF.search(ql):
-        y = str(run.get("auto_years") or "").strip()
-        return y if re.fullmatch(r"\d{1,2}", y) else None
+        return years()
     if kind in ("text", "textarea") and not YEARS_OF.search(ql):
         t = str(run.get("auto_text") or "").strip()
         # a real question only: several words (a box called "Search" or "Enter" is none), and nothing that wants a number
         real = len(words_of(ql)) >= 4 and not re.search(r"\d\s*[-\u2013]\s*\d|scale|skala|rate\b|number|anzahl|how (many|much)|wie viele?|percent|prozent|%|\bdate\b|datum|url|link|e-?mail|phone|telefon", ql, re.I)
-        return t[:1500] if t and real else None
+        if not real:
+            return None
+        if t:
+            return t[:1500]
+        return own_words(profile or {}, skills) if WHY.search(ql) else None
     return None
+
+
+def not_applicable(label, before):
+    """ "If yes, which ones?" right after a question that was answered with No: there is nothing to tell."""
+    return bool(FOLLOW_UP.search(question(label))) and bool(NO_OPTION.match(before or ""))
+
+
+# what a page calls a box that is no question to you: it must not be asked, kept or answered from the answer bank
+NO_QUESTION = re.compile(r"^\W*(search|suchen?|enter|yes ?/?no|on|off|select|choose|submit|go|ok|input|text|value|field|answer|option|undefined|null|"
+                         r"user ?name|benutzername|(re-?enter |repeat |confirm |new )?(pass ?word|passwort|kennwort))\W*$", re.I)
 
 
 def words_of(text):

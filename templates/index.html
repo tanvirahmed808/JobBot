@@ -117,6 +117,7 @@
   <select id="startTarget" title="Where should the bot apply?" style="display:none"><option value="all">Apply everywhere</option></select>
   <select id="startDays" title="Only jobs that were posted in this time" onchange="saveDays()" style="display:none"></select>
   <label id="startRemoteBox" title="Only look for jobs that can be done from home" style="display:none;align-items:center;gap:5px;white-space:nowrap;cursor:pointer"><input type="checkbox" id="startRemote" style="width:auto" onchange="saveRemote(this.checked)"> Remote only (all countries)</label>
+  <label id="startAutoBox" title="A question nobody answered yet is answered from your Skills, your CV and your earlier answers. Permits, visa, citizenship, salary and consents are still asked." style="display:none;align-items:center;gap:5px;white-space:nowrap;cursor:pointer"><input type="checkbox" id="startAuto" style="width:auto" onchange="saveAuto(this.checked)"> Answer questions by itself</label>
   <button class="primary" id="startBtn" onclick="startBot()">Start</button>
   <button class="danger" id="stopBtn" onclick="stopBot()">Stop</button>
   <span id="who" class="hint" style="margin:0"></span>
@@ -188,6 +189,7 @@
   <section id="tab-questions">
     <p class="hint">When a form asks something the bot does not know, it stops that application and asks you here. Your answer is saved and reused for every future form with the same question. The job is retried automatically.</p>
     <p id="learnMsg" style="color:var(--ok)"></p>
+    <p><button class="primary" id="saveFilled" onclick="saveFilled()" style="display:none"></button></p>
     <div id="questions"></div>
   </section>
 
@@ -341,9 +343,9 @@ const RUN_LABELS = { dry_run:"Dry run: fill forms but do NOT submit", linkedin_e
   code_wait_minutes:"A site e-mails me a security code: minutes the bot waits for me to type it on the Dashboard",
   skip_optional:"Optional questions: leave them empty instead of asking me (off = ask them too)",
   auto_answer:"Answer new questions by itself: a question nobody answered yet gets your default below instead of waiting for you. It is sent to employers as YOUR answer - every one is listed under Improvements and can be changed on the Questions tab",
-  auto_yes_no:"... a yes/no question about your experience (\"Do you have experience with X?\"): Yes or No",
-  auto_years:"... \"How many years of experience with X?\" for an X that is not in your Skills list: this number (empty = ask me)",
-  auto_text:"... a question that wants a written answer: this text (empty = ask me)",
+  auto_experience:"... experience with X: cv = Yes when X is in your Skills or CV, No (or 0 years) when nothing of it is there, and you are asked when it is unclear. Or write Yes or No to send that every time",
+  auto_years:"... \"How many years of experience with X?\" when Skills and CV do not tell: this number (empty = 0 if X is not in your CV, else ask me)",
+  auto_text:"... a question that wants a written answer: this text (empty = \"why this job\" gets a few sentences from your profile, else ask me)",
   reuse_similar_answers:"A question that says the same as one you already answered, only in other words: use your earlier answer (off = ask again)",
   skip_old_jobs:"LinkedIn: skip a job when its own page says it is older than the time chosen next to Start (off = apply to every job the search found)",
   reopen_browser:"When the bot's browser window gets closed while it works: open it again and go on (off = the bot stops)",
@@ -489,7 +491,7 @@ async function loadSettings() {
   $("s_countries").oninput = () => remoteBoxes(remoteChosen()); $("s_remote").onchange = () => remoteBoxes(remoteChosen());
   // the settings in groups, so each one is found where you look for it; a setting no group names goes under "Other"
   const GROUPS = [["Applying", ["make_accounts","dry_run","linkedin_enabled","linkedin_external","linkedin_daily_limit","external_daily_limit","delay_min_sec","delay_max_sec","work_hours","skip_optional","reuse_similar_answers","translate_questions"]],
-    ["Answer new questions by itself (your own defaults - never for permits, visa, citizenship, salary, consents)", ["auto_answer","auto_yes_no","auto_years","auto_text"]],
+    ["Answer new questions by itself (from your Skills, CV and earlier answers - never guessed for permits, visa, citizenship, salary, consents)", ["auto_answer","auto_experience","auto_years","auto_text"]],
     ["Which jobs to apply to", ["one_per_company","min_match_percent","review_below_percent","skip_no_sponsorship","min_salary_year","skip_old_jobs","blocked_companies","skip_if_text"]],
     ["CV and cover letter", ["tailor_cv","tailor_cover","cover_template"]],
     ["Search", ["discover_every_minutes","search_pause_min_sec","search_pause_max_sec"]],
@@ -500,7 +502,7 @@ async function loadSettings() {
     ["Read my mailbox (answers and security codes)", ["read_mail","imap_host","imap_port","imap_user","imap_password"]],
     ["E-mail me (notifications)", ["notify_email","smtp_host","smtp_port","smtp_user","smtp_password","notify_to","notify_summary_hour"]]];
   const LATE = ["min_match_percent","blocked_companies","work_hours","followup_days","tailor_cover","cover_template","notify_email","smtp_host","smtp_port","smtp_user","smtp_password","notify_to","notify_summary_hour","one_per_company","review_below_percent","skip_no_sponsorship","skip_if_text","min_salary_year","ai_drafts","ai_api_key","ai_model","read_mail","imap_host","imap_port","imap_user","imap_password"];
-  const grouped = new Set(GROUPS.flatMap(g => g[1])), rest = Object.keys(S.run).filter(k => !grouped.has(k));
+  const grouped = new Set(GROUPS.flatMap(g => g[1])), rest = Object.keys(S.run).filter(k => !grouped.has(k) && k !== "auto_yes_no");
   $("run").innerHTML = GROUPS.concat(rest.length ? [["Other", rest]] : []).map(([name, keys]) => { const have = keys.filter(k => k in S.run);
     return have.length ? `<h2 class="grp">${esc(name)}</h2>` + have.map(k => field(S.run, k, RUN_LABELS)).join("") : ""; }).join("");
   $("portals").innerHTML = ""; S.portals.forEach(addPortal);
@@ -602,8 +604,15 @@ function startLists(st) { const sel = $("startTarget"), ds = $("startDays"); LAS
   if (ds._html !== html) { ds._html = html; ds.innerHTML = html; ds.value = String(hours); }
   else if (document.activeElement !== ds && ds.value !== String(hours)) ds.value = String(hours);
   sel.style.display = ds.style.display = SETUP_DONE && S.search ? "" : "none";
+  $("startAutoBox").style.display = SETUP_DONE && S.run ? "inline-flex" : "none";
+  if (S.run && document.activeElement !== $("startAuto")) $("startAuto").checked = !!S.run.auto_answer;
   $("startRemoteBox").style.display = SETUP_DONE && S.search ? "inline-flex" : "none";
   if (S.search && document.activeElement !== $("startRemote")) $("startRemote").checked = !!S.search.remote_only; }
+async function saveAuto(on) { if (!S.run) return; const r = await api("/api/settings", { run: { auto_answer: !!on } });
+  if (r && r.ok === false) { toast(r.error || "Could not save."); return; }
+  S.run.auto_answer = !!on; const box = document.querySelector('#run [data-k="auto_answer"]'); if (box) box.checked = !!on;
+  toast(on ? "New questions are answered from your Skills and CV." + (r.learned ? " " + r.learned + " waiting question(s) answered just now." : "") : "You are asked every new question again.");
+  if (on && r.learned && typeof loadQuestions === "function") loadQuestions(); }
 async function saveRemote(on) { if (!S.search) return; const r = await api("/api/settings", { search: { remote_only: !!on } });
   if (r && r.ok === false) { toast(r.error || "Could not save."); return; }
   S.search.remote_only = !!on; if ($("s_remote")) { $("s_remote").checked = !!on; remoteBoxes(remoteChosen()); }
@@ -717,13 +726,17 @@ async function loadQuestions() { const run = ++qRun, rows = await api("/api/ques
     return `<div class="q ${open ? "open" : ""}"><div class="text">${esc(q.text)}</div>
       <div class="hint" style="font-style:italic" data-tr="${esc(q.text)}"></div>
       <div class="hint">${q.jobs.map(j => esc((j.title || "job #" + j.id) + (j.company ? " (" + j.company + ")" : ""))).join(" · ")}</div>
-      ${q.suggestion ? `<div class="sugg">You answered a similar question before: "${esc(q.suggestion.text)}" → <b>${esc(q.suggestion.answer)}</b> <button class="small" onclick="useSugg(${q.id})" data-a="${esc(q.suggestion.answer)}" id="sg${q.id}">Use this answer</button></div>` : ""}
+      ${q.suggestion ? `<div class="sugg">${q.suggestion.text ? `Filled in from a similar question: "${esc(q.suggestion.text)}"` : "Filled in from your Skills, CV and profile"} → <b>${esc(q.suggestion.answer)}</b> - check it, then save</div>` : ""}
       <div class="row">${input}<button class="${open ? "primary" : ""}" onclick="answer(${q.id})">${open ? "Save answer" : "Update"}</button>${open && (S.run || {}).ai_drafts ? `<button onclick="aiDraft(${q.id}, this)" title="Claude writes a draft from your profile and CV. You read it, correct it, and save it yourself.">Draft with AI</button>` : ""}<span class="hint" id="qd${q.id}"></span></div></div>`; }).join("")
     || `<p class="hint">No questions yet.</p>`;
   $("questions").querySelectorAll('[id^="qa"]').forEach(e => { if (e.dataset.saved === undefined) return;
     // a list keeps the saved answer only when it is one of its options
     if (e.tagName === "SELECT" && e.value !== e.dataset.saved) e.dataset.saved = e.value;
+    const sugg = (rows.find(q => "qa" + q.id === e.id) || {}).suggestion;
+    if (sugg && !e.value) e.value = sugg.answer;   // chosen already: you only save it
     if (typed[e.id] !== undefined) { const saved = e.value; e.value = typed[e.id]; if (e.value !== typed[e.id]) e.value = saved; } });
+  const ready = rows.filter(q => !q.answer && q.suggestion && $("qa" + q.id) && $("qa" + q.id).value.trim()).map(q => q.id), all = $("saveFilled");
+  all._ids = ready; all.style.display = ready.length > 1 ? "" : "none"; all.textContent = "Save all " + ready.length + " filled in answers";
   if (at && /^qa\d+$/.test(at) && $(at)) $(at).focus();
   translateShown(); }
 // English under each question and next to each option. The original text stays: it is what the form asked and what is sent.
@@ -776,7 +789,9 @@ async function finCopy(i, b) { const t = FIN.fields[i][1];
 async function mailDraft(id) { const r = await (await fetch("/api/jobs/" + id + "/mail")).json(); if (!r.ok) { toast(r.error || "No e-mail address."); return; }
   location.href = "mailto:" + encodeURIComponent(r.to) + "?subject=" + encodeURIComponent(r.subject) + "&body=" + encodeURIComponent(r.body);
   toast("Your mail program opens with the letter. Attach your CV" + (r.cv ? " (" + r.cv + ")" : "") + " and send it yourself."); }
-function useSugg(id) { const e = $("qa" + id), a = $("sg" + id).dataset.a; e.value = a; if (e.value === a) answer(id); }
+async function saveFilled() { const b = $("saveFilled"), ids = b._ids || []; b.disabled = true; let n = 0;
+  for (const id of ids) { const e = $("qa" + id); if (!e || !e.value.trim()) continue; const r = await api("/api/questions/" + id, { answer: e.value.trim() }); if (r && r.ok !== false) n++; }
+  b.disabled = false; toast(n + " answer(s) saved."); await loadSettings(); loadQuestions(); refresh(); }
 
 // the Activity list on the Dashboard, with its filter. The list holds the last 200 lines.
 let LOG = [];

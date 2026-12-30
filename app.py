@@ -574,7 +574,7 @@ def api_settings_save():
                     runner.state["target"] = "portal:" + new
                     runner._remember(session["uid"], "portal:" + new)   # ... also after a restart
         db.set_setting(k, v)
-    learned = relearn() if ("skills" in data or "profile" in data) else 0
+    learned = relearn() if ("skills" in data or "profile" in data or ("run" in data and config.get("run").get("auto_answer"))) else 0
     return jsonify(ok=True, learned=learned, search=config.get("search"), run=config.get("run"))
 
 
@@ -591,28 +591,7 @@ def api_setup_done():
 def relearn():
     """After the profile or skills change: close every open question the bot can now answer
     by itself, and put the waiting jobs back in the queue."""
-    profile, skills, n = config.get("profile"), config.get("skills"), 0
-    for qu in db.q("SELECT * FROM questions WHERE answer IS NULL OR answer=''"):
-        opts = json.loads(qu["options"] or "[]")
-        f = {"kind": qu["kind"], "label": qu["text"], "options": opts, "required": True, "input_type": "text"}
-        d = answers.decide(f, profile, skills)
-        if not d:
-            continue
-        if d["action"] == "text":
-            val = d["value"]
-        elif d["action"] == "choose_index":
-            val = opts[d["index"]]
-        elif d["action"] == "choose":
-            i = answers.pick(opts, d["patterns"])
-            if i is None:
-                continue
-            val = opts[i]
-        elif d["action"] in ("check", "uncheck"):
-            val = "yes" if d["action"] == "check" else "no"
-        else:
-            continue
-        db.answer_question(qu["id"], val)
-        n += 1
+    n = forms.answer_open(config.get("run"), config.get("profile"), config.get("skills"))
     if n:
         db.log(f"learned from your new settings: {n} open question(s) answered automatically")
     return n
@@ -1005,16 +984,32 @@ def api_requeue():
 def api_questions():
     rows = db.q("SELECT * FROM questions ORDER BY (answer IS NULL OR answer='') DESC, id DESC LIMIT 500")
     done = [(r, tokens(r["text"])) for r in rows if r["answer"]]
+    run, profile, skills, about = dict(config.get("run"), auto_answer=True), config.get("profile"), config.get("skills"), {}
+
+    def names(text):   # what a question is about: LangGraph, Databases, Germany ...
+        if text not in about:
+            about[text] = {n.lower() for n in answers.subject(text)[0]}
+        return about[text]
     for r in rows:
         r["options"] = json.loads(r["options"] or "[]")
         r["jobs"] = db.q("""SELECT j.id, j.title, j.company FROM job_questions jq JOIN jobs j ON j.id=jq.job_id
                             WHERE jq.question_id=? LIMIT 3""", (r["id"],))
         r["suggestion"] = None
-        if not r["answer"] and done:
-            # a similar question you answered before: shown as a suggestion, never used without your click
+        if not r["answer"]:
+            # what your Skills, CV and profile say: stands in the box already, you only save it
+            try:
+                own = forms.self_answer(r["text"], r["kind"], r["options"], run, profile, skills)
+            except Exception:
+                own = None
+            if own:
+                r["suggestion"] = {"text": "", "answer": own}
+        if not r["answer"] and done and not r["suggestion"]:
+            # a similar question you answered before: stands in the box, never used without your click
             t = tokens(r["text"])
             best, score = None, 0
             for o, ot in done:
+                if names(o["text"]) != names(r["text"]):
+                    continue   # years with LangGraph say nothing about years with Databases
                 sc = len(t & ot) / max(1, len(t | ot))
                 if sc > score:
                     best, score = o, sc

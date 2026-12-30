@@ -140,7 +140,7 @@ with sync_playwright() as p:
     off = dict(run, learn_from_me=False)
     # ---- setting "Answer new questions by itself": your own defaults, never for what must be true about you ----
     from bot import answers as _an
-    R = {"auto_answer": True, "auto_yes_no": "Yes", "auto_years": "3", "auto_text": "Happy to tell you more in a call."}
+    R = {"auto_answer": True, "auto_experience": "Yes", "auto_years": "3", "auto_text": "Happy to tell you more in a call."}
     da = lambda t, k="text", o=(): _an.default_answer(t, k, list(o), R)
     check("defaults: yes/no about experience, years with a skill, a written answer",
           da("Do you have hands-on experience with Rust?", "radio", ["Yes", "No"]) == "Yes" and da("Hast du Erfahrung mit Kafka? *", "select", ["Bitte wählen", "Ja", "Nein"]) == "Ja"
@@ -173,6 +173,92 @@ with sync_playwright() as p:
     check("... each one is listed under Improvements and kept on the Questions tab, where you can change it",
           sum("answered by your default" in i["text"] for i in db.improvements()) == 2 and db.bank_answer("How many years of work experience do you have with Rust? *") == "3")
     db.set_setting("run", dict(config.get("run"), auto_answer=False)); db.x("DELETE FROM questions WHERE text LIKE '%Rust%' OR text LIKE '%convicted%'")
+    # ---- "auto_experience" = cv: the answer comes from Skills and CV ----
+    CV = ("Senior .NET developer. Built REST APIs with C#, .NET 9 and SQL Server, Angular front ends, Redis caching and Azure DevOps pipelines. "
+          "Developed modules for a hospital management system and an ERP. LLM integration with GPT-4o and prompt engineering in client projects. ") * 3
+    SK = {"C#": 8, "SQL Server": 8, "PostgreSQL": 1, "Angular": 6, "Azure": 1, "Artificial Intelligence (AI)": 2}
+    PR = {"country": "Pakistan", "city": "Lahore", "total_years": 8, "current_title": "Senior Developer", "work_permit": False, "needs_sponsorship": False}
+    cvr = {"auto_answer": True, "auto_experience": "cv", "auto_years": "", "auto_text": ""}
+    by = lambda t, k="radio", o=("Yes", "No"), told=(), run_=None: _an.default_answer(t, k, list(o) if k in ("radio", "select") else [], run_ or cvr, PR, SK, CV, told)
+    check("from the CV: a technology that is in it is Yes, one that is not is No",
+          by("Have you worked with Redis?") == "Yes" and by("Do you have hands-on experience implementing LaunchDarkly, including feature flags?") == "No"
+          and by("Have you worked with any of the following: Databricks, Snowflake or Palantir?") == "No" and by("Have you worked with Redis or Snowflake?") == "Yes",
+          (by("Have you worked with Redis?"), by("Do you have hands-on experience implementing LaunchDarkly, including feature flags?")))
+    check("... years: databases are the years with SQL Server, something unknown is 0, your profession is your years in total",
+          by("How many years of work experience do you have with Databases?", "text") == "8" and by("How many years of work experience do you have with ServiceNow?", "text") == "0"
+          and by("How many years of Information Technology experience do you currently have?", "text") == "8"
+          and by("How many years of experience do you have with ServiceNow?*", "select", ("Select an option", "0-1 Year", "2-4 Years", "5+ Years")) == "0-1 Year")
+    check("... unclear is asked: healthcare with a hospital system in the CV, half of a list, project management, years of something only named in the CV, sales",
+          all(v is None for v in (by("Do you have experience working in the healthcare industry?"), by("Do you have experience with Redis and Snowflake?"),
+              by("How many years of Project Management experience do you have?", "text"), by("How many years of experience do you have with Redis?", "text"),
+              by("Do you have B2B or SaaS sales experience?"), by("How many years of work experience do you have with AI Strategy?", "text"))))
+    check("... without a readable CV nothing is concluded from what is missing", _an.default_answer("Have you worked with Snowflake?", "radio", ["Yes", "No"], cvr, PR, SK, "", ()) is None)
+    told = [("Have you ever signed a non-compete agreement? *", "No"), ("Are you willing to sign a non-compete?", "Yes")]
+    check("the same fact in other words: your earlier No about a non-compete is used, never for \"are you willing to sign one\", and nothing without an earlier answer",
+          by("Are you currently bound by a noncompete or similar agreement?*", "select", ("Select an option", "Yes", "No", "Unsure"), told) == "No"
+          and by("Are you willing to sign a non-compete?", told=told[:1]) is None and by("Do you have a non-competition agreement?") is None
+          and by("Have you been a government employee in the past five (5) years?") is None)
+    check("\"why this job\" is a few sentences from the profile, a question about something else is asked",
+          "8 years" in (by("Why do you want to work at our company?", "textarea") or "") and by("Which of our core values resonates most with you and why?", "textarea") is None)
+    yn = lambda t, p_=PR: _an.yes_no(_an.question(t), p_)
+    check("facts of the profile: local to Texas - No from Pakistan; authorized without restriction - No without a permit; without sponsorship is asked",
+          yn("are you local to Texas ...?") is False and yn("Are you legally authorized to work in the United States without restriction?* Required") is False
+          and yn("Are you eligible to work in the U.S. without visa sponsorship?") is None and yn("Are you legally authorized to work in the United States without restriction?", dict(PR, work_permit=True)) is not False
+          and yn("Are you local to Texas?", dict(PR, country="United States")) is None and yn("Do you need sponsorship to work without restriction?") is not True)
+    check("a box called Search, Enter or Password is no question: never answered from the answer bank",
+          (db.x("INSERT INTO questions(qkey,text,kind,options,answer,created) VALUES(?,?,'text','[]','8',0)", (db.qkey("Search"), "Search")) or True) and db.bank_answer("Search") is None)
+    db.x("DELETE FROM questions WHERE text='Search'")
+    pages["follow.example.com"] = """<html><body><form><label for=n>Name</label><input id=n required><label for=e>E-Mail</label><input id=e type=email required>
+      <fieldset><legend>Have you worked with Snowflake or Databricks? *</legend><label><input type=radio name=r value=y required> Yes</label><label><input type=radio name=r value=n> No</label></fieldset>
+      <label for=w>If yes, which of these technologies do you have experience with? *</label><input id=w required>
+      <button type=submit>Send</button></form></body></html>"""
+    fj = db.x("INSERT INTO jobs(url,title,status,note,created,updated) VALUES(?,?,?,?,0,0)", ("https://follow.example.com/job/1", "Follow", "new", ""))
+    db.set_setting("run", dict(config.get("run"), **cvr)); real_cv = config.cv_text; config.cv_text = lambda: CV
+    pg.goto("https://follow.example.com/job/1")
+    try:
+        forms.fill(pg, fj, config.get("profile"), SK); r_f = "filled"
+    except Exception as e:
+        r_f = f"{type(e).__name__}: {e}"
+    check("on a form: Snowflake is answered No from the CV, and \"If yes, which ones?\" after it gets N/A - which is not kept as your answer",
+          r_f == "filled" and pg.evaluate("() => document.querySelector('input[name=r][value=n]').checked") and pg.input_value("#w") == "N/A"
+          and not db.q("SELECT 1 FROM questions WHERE text LIKE 'If yes, which%'"), (r_f, pg.input_value("#w")))
+    wj = db.x("INSERT INTO jobs(url,title,status,note,created,updated) VALUES(?,?,?,?,0,0)", ("https://follow.example.com/job/2", "Waits", "needs_answer", ""))
+    db.ask("How many years of work experience do you have with ServiceNow?", "text", [], wj)
+    n_open = forms.answer_open(config.get("run"), config.get("profile"), SK)
+    check("switched on later: a question that waits is answered and its job goes back into the queue",
+          n_open >= 1 and db.bank_answer("How many years of work experience do you have with ServiceNow?") == "0" and db.q("SELECT status FROM jobs WHERE id=?", (wj,))[0]["status"] == "new", n_open)
+    config.cv_text = real_cv
+    db.x("DELETE FROM jobs WHERE id IN (?,?)", (fj, wj)); db.x("DELETE FROM job_questions WHERE job_id IN (?,?)", (fj, wj))
+    db.set_setting("run", dict(config.get("run"), auto_answer=False)); db.x("DELETE FROM questions WHERE text LIKE '%Snowflake%' OR text LIKE '%ServiceNow%'")
+    # ---- LinkedIn does not go on: the box that was left empty as "optional" is needed ----
+    from bot import linkedin as _li
+    LI = """<html><body><main><h1>Dev</h1><button onclick="open1()">Easy Apply</button></main><div id=d></div><script>
+      let step = 1; const d = document.getElementById('d');
+      function open1() { d.innerHTML = '<div role=dialog style="height:300px"><p>Apply to Acme</p><div id=b></div><button onclick="next()">' + (step < 2 ? 'Next' : 'Submit application') + '</button></div>';
+        document.getElementById('b').innerHTML = step < 2 ? BODY : '<p>Review your application</p>'; }
+      const BODY = `%s`;
+      function next() { if (step == 2) { document.body.innerHTML = '<div role=dialog>Your application was sent to Acme</div>'; return; }
+        const i = document.querySelector('#b input'); if (NEVER || !i.value) { i.setAttribute('aria-invalid', 'true'); document.getElementById('er').innerText = 'Enter a whole number'; return; } step = 2; open1(); }
+      const NEVER = %s;</script></body></html>"""
+    box = '<label for=q>How many years of work experience do you have with ServiceNow?</label><input id=q aria-describedby=er><span id=er></span>'
+    pages["li1.example.com"], pages["li2.example.com"] = LI % (box, "false"), LI % (box, "true")
+    db.set_setting("run", dict(config.get("run"), skip_optional=True))
+    db.x("INSERT INTO questions(qkey,text,kind,options,answer,created) VALUES(?,?,'text','[]',NULL,0)", (db.qkey("How many years of work experience do you have with ServiceNow?"), "How many years of work experience do you have with ServiceNow?"))
+    lrun = dict(config.get("run"), dry_run=False)
+    def li(host, n=[0]):
+        n[0] += 1
+        lid = db.x("INSERT INTO jobs(url,title,company,source,status,note,created,updated) VALUES(?,?,?,?,?,?,0,0)", (f"https://{host}/job/{n[0]}", "Dev", "Acme", "linkedin", "new", ""))
+        try:
+            return _li.apply(pg, db.q("SELECT * FROM jobs WHERE id=?", (lid,))[0], config.get("profile"), {}, lrun, lambda m: None)[0]
+        except Exception as e:
+            return f"{type(e).__name__}: {e}"
+    first = li("li1.example.com")
+    db.x("UPDATE questions SET answer='0' WHERE text LIKE '%ServiceNow%'")
+    check("LinkedIn stays on the step because of a box that is not marked as required: the question is asked instead of \"stuck\", and with the answer the application goes out",
+          first.startswith("NeedAnswers") and li("li1.example.com") == "applied", first)
+    second = li("li2.example.com")
+    check("... and when it still does not go on, the note names the box and what LinkedIn says", "NeedsYou" in second and "Enter a whole number" in second, second)
+    db.x("DELETE FROM questions WHERE text LIKE '%ServiceNow%'")
     # ---- never "applied" without an application, never a second Send, never the wrong button ----
     pages["reg.example.com"] = """<html><body><h1>Create your account</h1><button onclick="document.body.innerHTML='<h1>Thank you for registering</h1>'">Register now</button></body></html>"""
     rj = db.x("INSERT INTO jobs(url,title,status,note,created,updated) VALUES(?,?,?,?,0,0)", ("https://reg.example.com/job/1", "Reg", "needs_you", "this site needs an account"))

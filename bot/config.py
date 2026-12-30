@@ -85,9 +85,9 @@ DEFAULT_RUN = {
     # "Answer new questions by itself": a question nobody answered yet gets YOUR default below instead of waiting for you.
     # Never for questions about permits, visa, citizenship, convictions, health, salary, dates, consents - those are asked.
     "auto_answer": False,
-    "auto_yes_no": "Yes",         # ... a yes/no question about your experience or what you are willing to do
-    "auto_years": "",             # ... "how many years of experience with X" for an X that is not in your Skills list (empty = ask)
-    "auto_text": "",              # ... a question that wants a written answer (empty = ask)
+    "auto_experience": "cv",      # ... experience with X: "cv" = Yes when X is in your Skills or CV, No / 0 years when nothing of it is there, else ask. Or "Yes" / "No": always that
+    "auto_years": "",             # ... years of experience with an X the bot cannot tell from Skills and CV (empty = 0 when it is not in the CV, else ask)
+    "auto_text": "",              # ... a question that wants a written answer (empty = for "why / about you" a few sentences from the profile, else ask)
     "make_accounts": False,       # a site that only takes applications with an account: the bot makes ONE for you there (your name and e-mail, a password of its own) and logs in with it. OFF unless you switch it on
     "own_model": True,            # the bot's own small model: trains itself on every result, takes the jobs most likely to go through first and picks the likeliest Apply button
     "self_learn": True,           # no Apply button found by the rules: the bot tries the other buttons that look like one, and remembers per site what worked
@@ -218,6 +218,29 @@ def country_cvs():
     """{country key: {"country": name as you wrote it, "path": file}} - only entries whose file is still there."""
     saved = db.get_setting("country_cvs") or {}
     return {k: v for k, v in saved.items() if v.get("path") and os.path.exists(db.abs_path(v["path"]))}
+
+
+_cv_texts = {}   # {(path, time of the last change): text}
+
+
+def cv_text():
+    """The text of all your CVs (the usual one and those per country): what they say about you is true for every job."""
+    from . import cvparse
+    out = []
+    for path in [(get("profile") or {}).get("cv_path")] + [v["path"] for v in country_cvs().values()]:
+        path = db.abs_path(path) if path else ""
+        if not path or not os.path.exists(path):
+            continue
+        key = (path, os.path.getmtime(path))
+        if key not in _cv_texts:
+            try:
+                _cv_texts[key] = cvparse._clean(cvparse.extract_text(path))
+            except Exception as e:
+                db.log(f"could not read the CV {os.path.basename(path)}: {str(e)[:100]}", "debug")
+                _cv_texts[key] = ""
+        if _cv_texts[key] not in out:
+            out.append(_cv_texts[key])
+    return "\n".join(out)
 
 
 def cv_for(job, profile):

@@ -177,7 +177,8 @@ each("lives there", "Yes", ["Haben Sie Ihren Wohnsitz in Deutschland?", "Leben S
                             "Do you live in Munich?"], DE)
 check("lives: German city name", ch("Wohnsitz in München?", ["Ja", "Nein"], DE) == "Ja", ch("Wohnsitz in München?", ["Ja", "Nein"], DE))
 each("lives: not clear", None, ["Do you currently live in the EU?"], DE)
-each("lives: a part of another name is no match", None, ["Do you currently live in Indiana?"], dict(P, country="India"))
+each("lives: a part of another name is no match", None, ["Do you currently live in Indianola?"], dict(P, country="India"))
+each("lives: a state of the USA is not India", "No", ["Do you currently live in Indiana?"], dict(P, country="India"))
 each("lives: short country name", "No", ["Do you currently live in Austria?"], dict(P, country="US"))
 each("talent pool and the like stay declined", "No", ["May we consider you for other open positions?",
                                                       "May we keep your data in our talent pool?"])

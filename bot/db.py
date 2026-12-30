@@ -510,8 +510,9 @@ def _plain(text):
 
 
 def bank_answer(text):
-    if not qkey(text):
-        return None   # no readable words: nothing to recognise the question by
+    from . import answers
+    if not qkey(text) or answers.NO_QUESTION.match(text):
+        return None   # no readable words, or a box called "Search" / "Enter" / "Password": nothing to recognise a question by
     r = q("SELECT answer FROM questions WHERE qkey=? AND answer IS NOT NULL AND answer<>''", (qkey(text),))
     if r:
         return r[0]["answer"]
@@ -596,6 +597,11 @@ def ask(text, kind, options, job_id):
     if job_id:
         x("INSERT OR IGNORE INTO job_questions(job_id,question_id) VALUES(?,?)", (job_id, qid))
     return qid
+
+
+def told():
+    """Your answers so far as [(question, answer)]."""
+    return [(r["text"], r["answer"]) for r in q("SELECT text, answer FROM questions WHERE answer IS NOT NULL AND answer<>''")]
 
 
 def _osig(options):

@@ -1,9 +1,10 @@
 """Read any web form into a list of fields, and fill it using answers.decide()."""
+import json
 import os
 import re
 import time
 
-from . import answers, db
+from . import answers, config, db
 
 EXTRACT_JS = r"""
 (rootSel) => {
@@ -162,6 +163,9 @@ EXTRACT_JS = r"""
     fields.push({ jb: tag(inputs[0]), kind, label, required: inputs.some(i => i.required) || /\*|required|erforderlich/i.test(label) || kind === 'radio',
       options: inputs.map((i, k) => ({ jb: tag(i), label: opts[k], checked: i.checked })), value: sel >= 0 ? opts[sel] : '', unreadable, html });
   });
+  // where each field stands on the page: "If yes, which?" belongs to the question right before it
+  const order = [...root.querySelectorAll('[data-jb]')];
+  fields.forEach(f => { f.pos = order.findIndex(e => e.dataset.jb === f.jb); });
   return fields;
 }
 """
@@ -418,7 +422,23 @@ def _combo_pick(page, f, label):
     if not page.evaluate(COMBO_JS, [f["jb"], None]):
         _combo_open(page, f)
     page.evaluate(COMBO_JS, [f["jb"], label])
-    page.locator('[data-jbopt="1"]').first.click(timeout=4000)
+    opt = page.locator('[data-jbopt="1"]').first
+    try:
+        opt.click(timeout=4000)
+    except Exception:
+        # something lies over the list (a sticky bar, the list's own animation), or it scrolls inside a small box:
+        # the option is pressed by the page itself. Then it must really show up as chosen.
+        if not page.evaluate(COMBO_JS, [f["jb"], None]):
+            _combo_open(page, f)
+        if label not in (page.evaluate(COMBO_JS, [f["jb"], label]) or []):
+            raise
+        page.evaluate("""() => { const o = document.querySelector('[data-jbopt="1"]'); o.scrollIntoView({ block: 'nearest' });
+            for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
+              o.dispatchEvent(new (t.startsWith('pointer') ? PointerEvent : MouseEvent)(t, { bubbles: true, cancelable: true, view: window, button: 0 })); }""")
+        page.wait_for_timeout(400)
+        now = answers.norm(_shown(page, f) or page.evaluate("""jb => { const e = document.querySelector('[data-jb="' + jb + '"]'); return e ? e.innerText || '' : ''; }""", f["jb"]))
+        if answers.norm(label) not in now:
+            raise
     page.wait_for_timeout(300)
 
 
@@ -502,6 +522,44 @@ def _fill_text(page, f, value, exact=False):
         pass
 
 
+def self_answer(label, kind, labels, run, profile, skills):
+    """The bot's own answer to a question nobody answered yet (setting "auto_answer"), or None = ask."""
+    if not (run or {}).get("auto_answer"):
+        return None
+    return answers.default_answer(label, kind, labels, run, profile, skills, config.cv_text(), db.told())
+
+
+def answer_open(run, profile, skills):
+    """Questions that wait on the Questions tab and that the bot can answer now, because you changed your profile, Skills or
+    CV, or switched on "Answer new questions by itself": answered the same way as on a form. Their jobs go back into the
+    queue. Returns how many."""
+    n = 0
+    for row in db.q("SELECT id, text, kind, options FROM questions WHERE answer IS NULL OR answer=''"):
+        labels = json.loads(row["options"] or "[]")
+        f = {"kind": row["kind"], "label": row["text"], "options": labels, "required": True, "input_type": "text"}
+        own, how = None, "from your profile"
+        try:
+            d = answers.decide(f, profile, skills)
+            if d and d["action"] == "text" and not labels:
+                own = d["value"]
+            elif d and d["action"] in ("choose", "choose_index"):
+                i = d["index"] if d["action"] == "choose_index" else answers.pick(labels, d["patterns"])
+                own = labels[i] if i is not None else None
+            elif d and d["action"] in ("check", "uncheck"):
+                own = "yes" if d["action"] == "check" else "no"
+            if own is None:
+                own, how = self_answer(row["text"], row["kind"], labels, run, profile, skills), "by itself"
+        except Exception as e:
+            db.log(f"open question {row['id']}: {str(e)[:120]}", "debug")
+        if own is None or not str(own).strip():
+            continue
+        db.answer_question(row["id"], own)
+        db.log(f"ANSWERED {how}: \"{row['text'][:90]}\" = {str(own)[:60]} (change it on the Questions tab)")
+        db.improved(f"answered {how} instead of waiting for you: \"{row['text'][:110]}\" = {str(own)[:60]}")
+        n += 1
+    return n
+
+
 def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefilled=True, state=None):
     """Fill every field we can. Raises NeedAnswers if a required field is unknown.
     `state` remembers what was already uploaded for this job. Returns list of notes."""
@@ -570,11 +628,31 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
     # 2) everything else
     was_set = state.setdefault("set", {})   # custom fields the bot filled for this job, and what they showed after it
     near = lambda a, b: bool(a.strip() and b.strip()) and (answers.norm(a) in answers.norm(b) or answers.norm(b) in answers.norm(a))
+    # "If yes, which ones?" comes after everything else: what it follows must be answered first
+    follow = lambda f: bool(f["kind"] in ("text", "textarea", "select") and answers.FOLLOW_UP.search(answers.question(f["label"])))
+    fields.sort(key=follow)
+    given = {}   # {place on the page: the answer the bot gave there}
+    if state.get("insist"):
+        # LinkedIn did not go on: a box it needs is not marked as required. Now every empty one counts as required.
+        skip_optional = False
     for f in fields:
         kind = f["kind"]
         if kind == "file":
             continue
         unread = False
+        if follow(f) and run_set.get("auto_answer") and not f.get("value"):
+            before = [x for x in fields if x["kind"] != "file" and not follow(x) and x.get("pos", -1) < f.get("pos", -1)]
+            last = max(before, key=lambda x: x["pos"]) if before else None
+            if last and answers.not_applicable(f["label"], given.get(last["pos"]) or last.get("value")):
+                if kind != "select":
+                    if f.get("required") or linkedin:
+                        _fill_text(page, f, "N/A", exact=True)
+                        db.log(f"\"{f['label'][:90]}\" = N/A (the question before it was answered with No)")
+                    continue
+                na = answers.pick(answers.option_labels(f), [r"^\W*(n\s?/\s?a|not applicable|none|nicht zutreffend|entfällt)\W*$"])
+                if na is not None:
+                    _select_index(page, f, na)
+                    continue
         if kind == "text" and f.get("combo") and not linkedin and f["label"] in was_set:
             # filled on an earlier pass. A search box now lists suggestions when it is clicked, a list of several
             # answers no longer offers the one that was taken: looking again would turn it into a new question.
@@ -614,9 +692,11 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
             if d is None:
                 has_value = bool(f.get("value")) or (kind == "checkbox" and f.get("checked"))
                 years_q = bool(re.search(r"years?\b|jahre", f["label"], re.I))
-                if not f["label"].strip() or not db.qkey(f["label"]):
+                junk = bool(answers.NO_QUESTION.match(f["label"])) and f.get("input_type") != "password" \
+                    and not re.search(r"pass ?wor[dt]|kennwort", f["label"], re.I)
+                if not f["label"].strip() or not db.qkey(f["label"]) or junk:
                     if f.get("required") and not has_value:
-                        raise NeedsYou("a required field has no readable label")
+                        raise NeedsYou("a required field has no readable label" + (f" (it only says \"{f['label'].strip()[:40]}\")" if junk else ""))
                     continue
                 if has_value and keep_prefilled and not page_default and not (linkedin and years_q):
                     continue
@@ -636,13 +716,14 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
                 if NOT_A_QUESTION.search(f["label"]):
                     # the box sits next to an error message of the page: that is no question to put to you
                     raise NeedsYou(f"the page shows an error of its own next to a required field (\"{f['label'][:100]}\") - look at the open tab")
-                own = answers.default_answer(f["label"], kind, labels, run_set)
+                own = self_answer(f["label"], kind, labels, run_set, profile, skills)
                 if own is not None:
                     # setting "Answer new questions by itself": your default is kept with your answers (Questions tab:
                     # seen there and changed there), and from here on the question is answered like any other
                     qid = db.ask(f["label"], kind, labels, None)
                     db.x("UPDATE questions SET answer=? WHERE id=? AND (answer IS NULL OR answer='')", (own, qid))
                     db.log(f"ANSWERED by your default: \"{f['label'][:90]}\" = {own[:60]} (change it on the Questions tab)")
+                    given[f.get("pos")] = own
                     db.improved(f"answered by your default instead of asking: \"{f['label'][:110]}\" = {own[:60]}", job_id)
                     d = answers.decide(f, profile, skills, linkedin)
                 if d is None:
@@ -651,6 +732,7 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
                     continue
             a = d["action"]
             if a == "text":
+                given[f.get("pos")] = d["value"]
                 if linkedin and f.get("value") and re.search(r"phone|telefon|mobil", f["label"], re.I):
                     continue  # LinkedIn keeps the number without country code next to its own code selector
                 if f.get("value", "").strip() != d["value"].strip():
@@ -672,6 +754,8 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
                     saved = here or db.bank_answer(f["label"])
                     if saved:
                         i = only(saved)
+                if i is not None:
+                    given[f.get("pos")] = labels[i]
                 if i is None:
                     if f.get("value") and keep_prefilled and not saved and not page_default:
                         continue
