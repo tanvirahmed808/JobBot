@@ -42,7 +42,8 @@ DEFAULT_SEARCH = {
     "exclude_title": r"werkstudent|praktik|intern\b|ausbildung|trainee",
     # if set, a job title MUST match this. Empty = accept all.
     "include_title": "",
-    "remote_only": False,          # tick box "Remote jobs only": only jobs that can be done from home are looked for
+    "remote_only": False,          # tick box "Remote jobs only" for ALL countries: only jobs that can be done from home are looked for
+    "remote_countries": [],        # ... or only for these countries of the list above (the others: every kind of job)
 }
 
 DEFAULT_RUN = {

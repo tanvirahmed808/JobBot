@@ -232,6 +232,11 @@ with sync_playwright() as pw:
           "remote" in _pg["new"] and "f_WT=2" in _pg["old"] and "remote" not in _po["new"].lower() and "f_WT" not in _po["old"]
           and re.search(linkedin.REMOTE_RX, "Senior Dev · United States (Remote)", re.I) and not re.search(linkedin.REMOTE_RX, "Senior Dev · Dallas, TX (On-site)", re.I)
           and config.DEFAULT_SEARCH["remote_only"] is False, (_pg, _po))
+    _rc = {"posted_within_days": 7, "remote_countries": ["USA", "uk "]}
+    _us, _de = dict(linkedin.search_pages("C# Developer", "USA", _rc, False)), dict(linkedin.search_pages("C# Developer", "Germany", _rc, False))
+    check("Remote jobs only per country: asked for the countries you ticked, not for the others",
+          "f_WT=2" in _us["old"] and "remote" in _us["new"] and "f_WT" not in _de["old"] and "remote" not in _de["new"].lower()
+          and "f_WT=2" in dict(linkedin.search_pages("C# Developer", "UK", _rc, False))["old"], (_us, _de))
     db.x("DELETE FROM jobs WHERE url LIKE '%/jobs/view/45000000%'")
     n = linkedin.discover(pg, dict(S7, keywords=["C# Developer"]), lambda t: None, threading.Event(), easy_only=True)
     check("Easy Apply only: the new list's own mark is used", n == 1 and db.q("SELECT 1 FROM jobs WHERE url LIKE '%4500000001%'") and "easy+apply" in asked[-1].lower().replace("%20", "+"), (n, asked[-1]))
