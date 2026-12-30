@@ -116,6 +116,7 @@
   <div id="status"><span class="dot" id="dot"></span><span id="statusText">loading…</span></div>
   <select id="startTarget" title="Where should the bot apply?" style="display:none"><option value="all">Apply everywhere</option></select>
   <select id="startDays" title="Only jobs that were posted in this time" onchange="saveDays()" style="display:none"></select>
+  <label id="startRemoteBox" title="Only look for jobs that can be done from home" style="display:none;align-items:center;gap:5px;white-space:nowrap;cursor:pointer"><input type="checkbox" id="startRemote" style="width:auto" onchange="saveRemote(this.checked)"> Remote only</label>
   <button class="primary" id="startBtn" onclick="startBot()">Start</button>
   <button class="danger" id="stopBtn" onclick="stopBot()">Stop</button>
   <span id="who" class="hint" style="margin:0"></span>
@@ -590,7 +591,13 @@ function startLists(st) { const sel = $("startTarget"), ds = $("startDays"); LAS
   html = choices.map(h => `<option value="${h}">Jobs of the last ${ageLabel(h)}</option>`).join("") + `<option value="custom">Custom time…</option>`;
   if (ds._html !== html) { ds._html = html; ds.innerHTML = html; ds.value = String(hours); }
   else if (document.activeElement !== ds && ds.value !== String(hours)) ds.value = String(hours);
-  sel.style.display = ds.style.display = SETUP_DONE && S.search ? "" : "none"; }
+  sel.style.display = ds.style.display = SETUP_DONE && S.search ? "" : "none";
+  $("startRemoteBox").style.display = SETUP_DONE && S.search ? "inline-flex" : "none";
+  if (S.search && document.activeElement !== $("startRemote")) $("startRemote").checked = !!S.search.remote_only; }
+async function saveRemote(on) { if (!S.search) return; const r = await api("/api/settings", { search: { remote_only: !!on } });
+  if (r && r.ok === false) { toast(r.error || "Could not save."); return; }
+  S.search.remote_only = !!on; if ($("s_remote")) $("s_remote").checked = !!on;
+  toast(on ? "Remote jobs only - from the next search on." : "Every kind of job again."); }
 // These two save ONE setting. Only that one is sent - the server keeps all the others as they are stored,
 // so a page that was open for a long time cannot put back old settings (dry run among them).
 async function saveDays() { if (!S.search) return; const ds = $("startDays"); let hours = Number(ds.value);
