@@ -81,6 +81,12 @@ DEFAULT_RUN = {
     "notify_to": "",              # where the mails go (empty = to smtp_user)
     "notify_summary_hour": 20,    # the hour of the daily summary (0-23; -1 = no summary)
     "watchdog_minutes": 15,       # the bot did nothing for this long: its browser is closed and opened again (0 = never)
+    # "Answer new questions by itself": a question nobody answered yet gets YOUR default below instead of waiting for you.
+    # Never for questions about permits, visa, citizenship, convictions, health, salary, dates, consents - those are asked.
+    "auto_answer": False,
+    "auto_yes_no": "Yes",         # ... a yes/no question about your experience or what you are willing to do
+    "auto_years": "",             # ... "how many years of experience with X" for an X that is not in your Skills list (empty = ask)
+    "auto_text": "",              # ... a question that wants a written answer (empty = ask)
     "make_accounts": False,       # a site that only takes applications with an account: the bot makes ONE for you there (your name and e-mail, a password of its own) and logs in with it. OFF unless you switch it on
     "own_model": True,            # the bot's own small model: trains itself on every result, takes the jobs most likely to go through first and picks the likeliest Apply button
     "self_learn": True,           # no Apply button found by the rules: the bot tries the other buttons that look like one, and remembers per site what worked

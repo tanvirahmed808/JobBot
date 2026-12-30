@@ -521,7 +521,8 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
         return f["jb"] in fed_jb or (i, f["label"]) in fed or any(j == i and f["label"].startswith(l) for j, l in fed) \
             or any(n in f["label"] for n in fed_names)
     may_skip = lambda f: bool(re.search(r"not required|nicht erforderlich|optional|freiwillig", f["label"], re.I))
-    skip_optional = (db.get_setting("run") or {}).get("skip_optional", True) is not False
+    run_set = db.get_setting("run") or {}
+    skip_optional = run_set.get("skip_optional", True) is not False
     file_fields = [f for f in fields if f["kind"] == "file"]
     decided = [answers.decide(f, profile, skills, linkedin) for f in file_fields]
     cv_field = any(d["action"] == "file" and d["which"] == "cv" for d in decided)
@@ -635,9 +636,19 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
                 if NOT_A_QUESTION.search(f["label"]):
                     # the box sits next to an error message of the page: that is no question to put to you
                     raise NeedsYou(f"the page shows an error of its own next to a required field (\"{f['label'][:100]}\") - look at the open tab")
-                qid = db.ask(f["label"], kind, labels, job_id)
-                pending.append(qid)
-                continue
+                own = answers.default_answer(f["label"], kind, labels, run_set)
+                if own is not None:
+                    # setting "Answer new questions by itself": your default is kept with your answers (Questions tab:
+                    # seen there and changed there), and from here on the question is answered like any other
+                    qid = db.ask(f["label"], kind, labels, None)
+                    db.x("UPDATE questions SET answer=? WHERE id=? AND (answer IS NULL OR answer='')", (own, qid))
+                    db.log(f"ANSWERED by your default: \"{f['label'][:90]}\" = {own[:60]} (change it on the Questions tab)")
+                    db.improved(f"answered by your default instead of asking: \"{f['label'][:110]}\" = {own[:60]}", job_id)
+                    d = answers.decide(f, profile, skills, linkedin)
+                if d is None:
+                    qid = db.ask(f["label"], kind, labels, job_id)
+                    pending.append(qid)
+                    continue
             a = d["action"]
             if a == "text":
                 if linkedin and f.get("value") and re.search(r"phone|telefon|mobil", f["label"], re.I):

@@ -209,3 +209,18 @@ so it is new knowledge, not another formula, that makes it better.
 
 `config.country_of(place)`: "Germany", "Berlin, Germany", "München, Bayern, Deutschland" and "Germany (Remote)" are all
 Germany. A job without a place gets the usual CV.
+
+## Answer new questions by itself (setting, OFF unless you switch it on)
+
+A question nobody answered yet normally stops the job until you answer it. With "Answer new questions by itself" the
+bot uses YOUR defaults for three kinds of question: a yes/no about your experience ("Do you have experience with X?"),
+"how many years of experience with X" for an X that is not in the Skills list, and a question that wants a written
+answer. Each default is your own setting (empty = ask me). Never by default: work permit, visa, citizenship,
+convictions, health, salary, dates, consents, languages, where you live, and any list of other answers - those are
+still asked once and remembered. Every answer given this way is in the Improvements list and on the Questions tab,
+where you can change it. On the real history (189 questions) the defaults cover about a quarter of the questions.
+
+## Remote jobs only (Search & countries)
+
+A tick box: LinkedIn is asked with its own "Remote" filter and the word "remote"; portal searches get the word "remote".
+Jobs that are in the queue already are not touched.

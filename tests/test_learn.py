@@ -138,6 +138,41 @@ with sync_playwright() as p:
     pg.set_content("<html><body><form><input name=q><button type=submit>Finden</button></form></body></html>")
     check("a form without an e-mail field (a search box) is never sent", pg.evaluate(ats.SEND_JS, None) is None)
     off = dict(run, learn_from_me=False)
+    # ---- setting "Answer new questions by itself": your own defaults, never for what must be true about you ----
+    from bot import answers as _an
+    R = {"auto_answer": True, "auto_yes_no": "Yes", "auto_years": "3", "auto_text": "Happy to tell you more in a call."}
+    da = lambda t, k="text", o=(): _an.default_answer(t, k, list(o), R)
+    check("defaults: yes/no about experience, years with a skill, a written answer",
+          da("Do you have hands-on experience with Rust?", "radio", ["Yes", "No"]) == "Yes" and da("Hast du Erfahrung mit Kafka? *", "select", ["Bitte wählen", "Ja", "Nein"]) == "Ja"
+          and da("How many years of work experience do you have with Rust?") == "3" and da("What makes our product interesting to you?", "textarea") == R["auto_text"])
+    check("defaults are never used for permits, visa, citizenship, salary, consents, where you live - and never to pick from a list of other answers",
+          all(da(t, k, o) is None for t, k, o in (("Are you legally authorized to work in the United States?", "radio", ["Yes", "No"]),
+              ("Will you now or in the future require sponsorship?", "radio", ["Yes", "No"]), ("Are you a US citizen?", "radio", ["Yes", "No"]),
+              ("What is your salary expectation?", "text", []), ("I agree to the privacy policy", "radio", ["Yes", "No"]), ("Do you speak Portuguese?", "radio", ["Yes", "No"]),
+              ("Have you ever been convicted of an offense?", "select", ["Yes", "No"]), ("Which best describes your experience with AWS?", "select", ["None", "Some", "Expert"]),
+              ("Do you currently live in NJ?", "radio", ["Yes", "No"]), ("Search", "text", []), ("Password", "text", []), ("How would you rate your SQL skills on a scale from 1-5?", "text", []))))
+    check("... and not at all while the setting is off (it is off unless you switch it on)",
+          _an.default_answer("Do you have experience with Rust?", "radio", ["Yes", "No"], dict(R, auto_answer=False)) is None and config.DEFAULT_RUN["auto_answer"] is False)
+    pages["auto.example.com"] = """<html><body><form><label for=n>Name</label><input id=n required><label for=e>E-Mail</label><input id=e type=email required>
+      <fieldset><legend>Do you have hands-on experience with Rust? *</legend><label><input type=radio name=r value=y required> Yes</label><label><input type=radio name=r value=n> No</label></fieldset>
+      <label for=y>How many years of work experience do you have with Rust? *</label><input id=y required>
+      <fieldset><legend>Have you ever been convicted of a criminal offense? *</legend><label><input type=radio name=w value=y required> Yes</label><label><input type=radio name=w value=n> No</label></fieldset>
+      <button type=submit>Send</button></form></body></html>"""
+    aj = db.x("INSERT INTO jobs(url,title,status,note,created,updated) VALUES(?,?,?,?,0,0)", ("https://auto.example.com/job/1", "Auto", "new", ""))
+    db.set_setting("run", dict(config.get("run"), **R)); db.x("DELETE FROM improvements")
+    pg.goto("https://auto.example.com/job/1")
+    try:
+        forms.fill(pg, aj, config.get("profile"), {})
+        r_auto = "filled"
+    except Exception as e:
+        r_auto = type(e).__name__
+    open_q = [r["text"] for r in db.q("SELECT text FROM questions WHERE (answer IS NULL OR answer='')")]
+    check("on a form: the two questions are answered by your defaults and filled in, only the one about a conviction is asked",
+          r_auto == "NeedAnswers" and len(open_q) == 1 and "convicted" in open_q[0] and pg.evaluate("() => document.querySelector('input[name=r][value=y]').checked")
+          and pg.input_value("#y") == "3" and not pg.evaluate("() => !!document.querySelector('input[name=w]:checked')"), (r_auto, open_q))
+    check("... each one is listed under Improvements and kept on the Questions tab, where you can change it",
+          sum("answered by your default" in i["text"] for i in db.improvements()) == 2 and db.bank_answer("How many years of work experience do you have with Rust? *") == "3")
+    db.set_setting("run", dict(config.get("run"), auto_answer=False)); db.x("DELETE FROM questions WHERE text LIKE '%Rust%' OR text LIKE '%convicted%'")
     # ---- never "applied" without an application, never a second Send, never the wrong button ----
     pages["reg.example.com"] = """<html><body><h1>Create your account</h1><button onclick="document.body.innerHTML='<h1>Thank you for registering</h1>'">Register now</button></body></html>"""
     rj = db.x("INSERT INTO jobs(url,title,status,note,created,updated) VALUES(?,?,?,?,0,0)", ("https://reg.example.com/job/1", "Reg", "needs_you", "this site needs an account"))

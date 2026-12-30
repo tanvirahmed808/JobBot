@@ -921,3 +921,51 @@ def decide(field, profile, skills, linkedin=False):
             return {"action": "choose", "patterns": ["^" + re.escape(bank.strip()) + "$"], "bank": True}
         return {"action": "text", "value": bank, "bank": True}
     return None
+
+
+# ---------- setting "Answer new questions by itself": your own defaults for questions nobody answered yet ----------
+# What must be true about YOU is never answered by a default: there a wrong answer is a false statement to an employer.
+ASK_ALWAYS = re.compile(
+    r"authori[sz]|permit|erlaubnis|aufenthalt|\bvisa\b|visum|sponsor|citizen|staatsangeh|nationalit|green ?card|h-?1b|eligib|"
+    r"convict|criminal|vorstraf|felony|offen[cs]e|disab|behinder|veteran|\brace\b|ethnic|gender|geschlecht|pronoun|religi|"
+    r"salary|gehalt|compensation|\bctc\b|\bpay\b|verg\u00fctung|notice|k\u00fcndigungsfrist|start date|eintritt|available from|verf\u00fcgbar|"
+    r"pass ?wor[dt]|kennwort|drug|background|non-?compete|employee|mitarbeiter|besch\u00e4ftigt|employed|worked (for|at|here)|"
+    r"interview|relative|verwandt|agree|consent|einwillig|zustimm|stimme|datenschutz|privacy|terms|\bagb\b|licen[cs]e|certif|zertifi|"
+    r"degree|abschluss|bachelor|master|ph\.?d|speak|language|sprach|kenntnisse|\blive\b|located|based|wohn|relocat|umzug|commut|"
+    r"on-?site|travel|reise|clearance|age\b|alter\b|birth|geburt", re.I)
+YES_OPTION = re.compile(r"^\W*(yes|ja|oui|s[i\u00ed]|true)\W*$", re.I)
+NO_OPTION = re.compile(r"^\W*(no|nein|non|false)\W*$", re.I)
+ABOUT_WORK = re.compile(r"experience|erfahrung|worked (with|on|in)|hands-on|familiar|proficien|knowledge of|built|deployed|designed|"
+                        r"implemented|developed|used\b|gearbeitet|kennst|vertraut|praktisch", re.I)
+YEARS_OF = re.compile(r"how many years|years of [\w /&.+#-]{0,40}experience|wie viele jahre|jahre [\w ]{0,30}erfahrung", re.I)
+
+
+def default_answer(label, kind, labels, run):
+    """Your default for a question nobody answered yet, or None (= ask you). Only three kinds of question, and never
+    one of ASK_ALWAYS: (1) yes/no about your experience -> "auto_yes_no"; (2) years of experience with something that
+    is not in the Skills list -> "auto_years"; (3) a written answer -> "auto_text"."""
+    if not (run or {}).get("auto_answer"):
+        return None
+    ql = question(label)
+    if not ql or ASK_ALWAYS.search(ql) or len(ql) > 400:
+        return None
+    opts = [l.strip() for l in (labels or []) if l.strip() and not re.match(PLACEHOLDER, l, re.I)]
+    if kind in ("select", "radio"):
+        yes, no = [o for o in opts if YES_OPTION.match(o)], [o for o in opts if NO_OPTION.match(o)]
+        want = str(run.get("auto_yes_no") or "").strip().lower()
+        if len(opts) == 2 and len(yes) == 1 and len(no) == 1 and want in ("yes", "no") and ABOUT_WORK.search(ql):
+            return yes[0] if want == "yes" else no[0]
+        return None   # a list of other answers: which one is yours cannot be known
+    if kind == "text" and YEARS_OF.search(ql):
+        y = str(run.get("auto_years") or "").strip()
+        return y if re.fullmatch(r"\d{1,2}", y) else None
+    if kind in ("text", "textarea") and not YEARS_OF.search(ql):
+        t = str(run.get("auto_text") or "").strip()
+        # a real question only: several words (a box called "Search" or "Enter" is none), and nothing that wants a number
+        real = len(words_of(ql)) >= 4 and not re.search(r"\d\s*[-\u2013]\s*\d|scale|skala|rate\b|number|anzahl|how (many|much)|wie viele?|percent|prozent|%|\bdate\b|datum|url|link|e-?mail|phone|telefon", ql, re.I)
+        return t[:1500] if t and real else None
+    return None
+
+
+def words_of(text):
+    return re.findall(r"[^\W\d_]{2,}", text or "")
