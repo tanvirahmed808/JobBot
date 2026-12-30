@@ -231,6 +231,7 @@
       <label class="f">Only jobs posted within (days)<input type="number" id="s_days" min="1"></label>
       <label class="f">Skip a job if its title contains (words separated by |)<input type="text" id="s_exclude"></label>
       <label class="f">Only apply if the title contains (optional, words separated by |)<input type="text" id="s_include"></label>
+      <label class="f" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="s_remote" style="width:auto"> <span><b>Remote jobs only</b> - look only for jobs that can be done from home (in the countries above). Off = every kind of job.</span></label>
     </div>
     <div class="row" style="margin-top:12px"><button class="primary" onclick="saveSearch()">Save</button><span class="saved" id="sv_search">Saved</span></div>
   </section>
@@ -477,7 +478,7 @@ async function loadSettings() {
   loadCvs();
   $("skills").innerHTML = ""; Object.entries(S.skills).forEach(([n, y]) => addSkill(n, y));
   $("s_keywords").value = S.search.keywords.join("\n"); $("s_countries").value = S.search.countries.join("\n");
-  $("s_days").value = S.search.posted_within_days; $("s_exclude").value = S.search.exclude_title; $("s_include").value = S.search.include_title;
+  $("s_days").value = S.search.posted_within_days; $("s_exclude").value = S.search.exclude_title; $("s_include").value = S.search.include_title; $("s_remote").checked = !!S.search.remote_only;
   // the settings in groups, so each one is found where you look for it; a setting no group names goes under "Other"
   const GROUPS = [["Applying", ["make_accounts","dry_run","linkedin_enabled","linkedin_external","linkedin_daily_limit","external_daily_limit","delay_min_sec","delay_max_sec","work_hours","skip_optional","reuse_similar_answers","translate_questions"]],
     ["Which jobs to apply to", ["one_per_company","min_match_percent","review_below_percent","skip_no_sponsorship","min_salary_year","skip_old_jobs","blocked_companies","skip_if_text"]],
@@ -518,7 +519,7 @@ function saveProfile() { const p = collect("profile", S.profile); p.languages = 
 function saveSkills() { const s = {}; $("skills").querySelectorAll("tr").forEach(tr => { const [n, y] = tr.querySelectorAll("input"); if (n.value.trim()) s[n.value.trim()] = Number(y.value || 0); }); save("skills", s, "sv_skills"); }
 function saveSearch() { const lines = id => $(id).value.split("\n").map(s => s.trim()).filter(Boolean);
   save("search", { ...S.search, keywords: lines("s_keywords"), countries: lines("s_countries"), posted_within_days: Number($("s_days").value || 7),
-    exclude_title: $("s_exclude").value.trim(), include_title: $("s_include").value.trim() }, "sv_search"); }
+    exclude_title: $("s_exclude").value.trim(), include_title: $("s_include").value.trim(), remote_only: $("s_remote").checked }, "sv_search"); }
 function saveRun() { return save("run", collect("run", S.run), "sv_run"); }
 async function testMail() { $("mailMsg").textContent = "Sending…"; await saveRun(); const r = await api("/api/notify/test", {});
   $("mailMsg").textContent = r.ok ? "Sent - look into your inbox (and the spam folder)." : "Not sent: " + (r.error || "unknown error"); }

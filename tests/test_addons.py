@@ -226,6 +226,12 @@ with sync_playwright() as pw:
           and linkedin.age_hours("Posted 14 hours ago14 hours ago") == 14)
     check("Easy Apply only and hours are said in words too", linkedin.in_words({"posted_within_hours": 6}, True) == "posted in the past 24 hours easy apply"
           and linkedin.in_words({"posted_within_days": 30}, False) == "posted in the past month")
+    _r = {"posted_within_days": 7, "remote_only": True}
+    _pg = dict(linkedin.search_pages("C# Developer", "USA", _r, False)); _po = dict(linkedin.search_pages("C# Developer", "USA", {"posted_within_days": 7}, False))
+    check("Remote jobs only: said in words on the new search, LinkedIn's own filter on the old one - and nothing of it when the box is off",
+          "remote" in _pg["new"] and "f_WT=2" in _pg["old"] and "remote" not in _po["new"].lower() and "f_WT" not in _po["old"]
+          and re.search(linkedin.REMOTE_RX, "Senior Dev · United States (Remote)", re.I) and not re.search(linkedin.REMOTE_RX, "Senior Dev · Dallas, TX (On-site)", re.I)
+          and config.DEFAULT_SEARCH["remote_only"] is False, (_pg, _po))
     db.x("DELETE FROM jobs WHERE url LIKE '%/jobs/view/45000000%'")
     n = linkedin.discover(pg, dict(S7, keywords=["C# Developer"]), lambda t: None, threading.Event(), easy_only=True)
     check("Easy Apply only: the new list's own mark is used", n == 1 and db.q("SELECT 1 FROM jobs WHERE url LIKE '%4500000001%'") and "easy+apply" in asked[-1].lower().replace("%20", "+"), (n, asked[-1]))

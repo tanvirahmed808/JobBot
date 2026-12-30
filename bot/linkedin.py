@@ -286,7 +286,10 @@ def in_words(search, easy_only):
     """The time and Easy Apply wishes as words for LinkedIn's new search box ("type them into search")."""
     h = links.hours_of(search)
     age = "posted in the past 24 hours" if h <= 24 else "posted in the past week" if h <= 168 else "posted in the past month" if h <= 720 else ""
-    return " ".join(x for x in (age, "easy apply" if easy_only else "") if x)
+    return " ".join(x for x in ("remote" if search.get("remote_only") else "", age, "easy apply" if easy_only else "") if x)
+
+
+REMOTE_RX = r"\bremote\b|home ?-?office|work(ing)? from home|\bwfh\b|télétravail|\bremoto\b|fernarbeit|mobiles arbeiten"
 
 
 def search_pages(kw, country, search, easy_only, new_first=True):
@@ -301,6 +304,8 @@ def search_pages(kw, country, search, easy_only, new_first=True):
         params = {"keywords": kw, "location": country, "f_TPR": f"r{secs}", "start": start}
         if easy_only:
             params["f_AL"] = "true"
+        if search.get("remote_only"):
+            params["f_WT"] = "2"   # LinkedIn's own filter "Remote"
         out.append(("old", "https://www.linkedin.com/jobs/search/?" + up.urlencode(params)))
     return out
 
@@ -395,6 +400,10 @@ def discover(page, search, status, stop, easy_only=True):
                     if too_old(c.get("text") or "", search):   # the list itself says "Posted 3 days ago": not what you asked for
                         continue
                     if kind == "new" and easy_only and not re.search(r"Easy Apply|Einfach bewerben", c.get("text") or ""):
+                        continue
+                    # "Remote jobs only": the new search takes it as a word only, so the list itself must say so
+                    # (the old address has LinkedIn's own filter for it)
+                    if kind == "new" and search.get("remote_only") and not re.search(REMOTE_RX, (c.get("text") or "") + " " + c["title"], re.I):
                         continue
                     jid = db.add_job(f"https://www.linkedin.com/jobs/view/{c['id']}/", source, c["title"], c["company"], country)
                     if jid:

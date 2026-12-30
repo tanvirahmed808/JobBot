@@ -93,6 +93,8 @@ def run(page, portals, search, status, stop):
             for kw in search.get("keywords", []):
                 if stop.is_set():
                     return added
+                if search.get("remote_only") and not re.search(r"\bremote\b", kw, re.I):
+                    kw = kw + " remote"   # tick box "Remote jobs only"
                 url = portal["search_url"].replace("{keyword}", up.quote_plus(kw)).replace("{location}", up.quote_plus(country))
                 url = with_age(url.replace("{days}", str(days)), days)   # only what was posted in the last N days
                 status(f"{portal['name']}: {kw} / {country}")

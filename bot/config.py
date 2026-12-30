@@ -42,6 +42,7 @@ DEFAULT_SEARCH = {
     "exclude_title": r"werkstudent|praktik|intern\b|ausbildung|trainee",
     # if set, a job title MUST match this. Empty = accept all.
     "include_title": "",
+    "remote_only": False,          # tick box "Remote jobs only": only jobs that can be done from home are looked for
 }
 
 DEFAULT_RUN = {
