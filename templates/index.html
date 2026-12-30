@@ -124,6 +124,7 @@
 </header>
 <nav id="nav"></nav>
 <div id="toast" role="status"></div>
+<div id="finBack" onclick="if (event.target === this) finClose()" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50;overflow:auto;padding:24px 12px"><div id="fin" class="panel" role="dialog" aria-modal="true" style="max-width:760px;margin:0 auto"></div></div>
 <main>
   <section id="tab-home">
     <div id="banners"></div>
@@ -679,7 +680,7 @@ function jobRow(j, byDay) {
   const t = j.status === "applied" ? (j.applied_at ? (byDay ? new Date(j.applied_at * 1000).toLocaleTimeString([], { hour:"2-digit", minute:"2-digit" }) : when(j.applied_at)) : "date not known") : when(j.updated);
   return `<tr><td>${t}</td><td class="url"><a href="${esc(j.url)}" target="_blank" rel="noopener">${esc(j.title || j.url)}</a>${j.company ? "<br><span class='hint'>" + esc(j.company) + "</span>" : ""}</td>
     <td>${esc(j.place || "")}<br><span class="hint">${esc(j.site || hostOf(j.url))}<br>found via ${esc(sourceName(j.source))}</span></td><td><span class="st ${esc(j.status)}">${esc(j.status.replace("_", " "))}</span></td><td>${j.status === "applied" ? `<select class="small" style="width:auto" onchange="setOutcome(${j.id}, this.value)" title="What came back for this application?">${[["", "no answer yet"], ["interview", "interview"], ["rejected", "rejected"], ["offer", "offer"]].map(([v, l]) => `<option value="${v}" ${(j.outcome || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select><br>` : ""}${j.score != null ? `<span class="hint">match ${j.score}%</span><br>` : ""}${j.chance != null ? `<span class="hint" title="The bot's own model, from what happened on this site and with this company before. Jobs with a better chance are taken first; none is left out.">chance to go through by itself: ${j.chance}%${j.chance_why ? " - " + esc(j.chance_why) : ""}</span><br>` : ""}${esc(j.note)}${j.own_cv ? `<br><a href="/api/jobs/${j.id}/cv" target="_blank" rel="noopener">CV made for this job</a>` : ""}</td>
-    <td style="white-space:nowrap">${/by e-mail/.test(j.note || "") && j.status !== "applied" && (S.run || {}).mail_button !== false ? `<button class="small" onclick="mailDraft(${j.id})">Write e-mail</button> ` : ""}${j.status === "review" ? `<button class="small primary" onclick="setJob(${j.id},'new')">Yes, apply</button> ` : j.status !== "new" && j.status !== "applied" ? `<button class="small" onclick="setJob(${j.id},'new')">retry</button> ` : ""}${j.status !== "applied" ? `<button class="small" onclick="setJob(${j.id},'applied')">I applied</button> ` : ""}${j.status !== "skipped" && j.status !== "applied" ? `<button class="small" onclick="setJob(${j.id},'skipped')">skip</button>` : ""}</td></tr>`; }
+    <td style="white-space:nowrap">${/by e-mail/.test(j.note || "") && j.status !== "applied" && (S.run || {}).mail_button !== false ? `<button class="small" onclick="mailDraft(${j.id})">Write e-mail</button> ` : ""}${j.status === "review" ? `<button class="small primary" onclick="setJob(${j.id},'new')">Yes, apply</button> ` : j.status !== "new" && j.status !== "applied" ? `<button class="small" onclick="setJob(${j.id},'new')">retry</button> ` : ""}${j.status === "needs_you" ? `<button class="small primary" onclick="finish(${j.id})">Finish it myself</button> ` : ""}${j.status !== "applied" ? `<button class="small" onclick="setJob(${j.id},'applied')">I applied</button> ` : ""}${j.status !== "skipped" && j.status !== "applied" ? `<button class="small" onclick="setJob(${j.id},'skipped')">skip</button>` : ""}</td></tr>`; }
 let jobsRun = 0;
 async function loadJobs() { const run = ++jobsRun, res = await api("/api/jobs?meta=1&" + jobQuery()), rows = res.rows;
   if (run !== jobsRun) return;   // a newer filter was chosen meanwhile: its answer is the one to show
@@ -754,6 +755,24 @@ async function aiDraft(id, btn) { const e = $("qa" + id), msg = $("qd" + id); bt
   try { const r = await api("/api/questions/" + id + "/draft", {}); if (!r.ok) { msg.textContent = r.error || "No draft."; return; }
     if (e.tagName === "SELECT") { const o = [...e.options].find(o => o.value.trim().toLowerCase() === r.text.trim().toLowerCase()); if (!o) { msg.textContent = "The draft is not one of the options: " + r.text.slice(0, 80); return; } e.value = o.value; } else e.value = r.text.replace(/\s*\n+\s*/g, " ");
     msg.textContent = "Draft - read it, correct it, then press Save answer."; } catch (x) { msg.textContent = "Could not get a draft."; } finally { btn.disabled = false; } }
+// a job the bot could not finish (captcha, account ...): the form opens in YOUR browser, the answers are here to copy
+let FIN = null;
+async function finish(id) { const r = await (await fetch("/api/jobs/" + id + "/finish")).json(); if (!r.ok) { toast(r.error || "Could not load the job."); return; }
+  FIN = r;
+  $("fin").innerHTML = `<h2>${esc(r.title || "Finish this job")}</h2><p class="hint">${esc(r.company)}</p>
+    <p>1. Open the form in this browser. 2. Click an answer to copy it, then paste it into the form. 3. Attach the CV, solve the captcha, send. 4. Press "I applied" here.</p>
+    <div class="row" style="gap:8px;margin:10px 0">${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer"><button class="primary">Open the form</button></a>` : ""}
+      ${r.cv ? `<a href="/api/jobs/${id}/mycv"><button>Download the CV (${esc(r.cv)})</button></a>` : ""}
+      <button onclick="setJob(${id},'applied'); finClose()">I applied</button> <button class="ghost" onclick="finClose()">Close</button></div>
+    <p class="hint">${r.from_form ? "What the bot had filled in on this form:" : "The answers of this form were not kept. Your details:"} If this page is open in the bot's window, open the dashboard in your normal Chrome instead.</p>
+    <table class="plain">${r.fields.map((f, i) => `<tr><td style="width:45%">${esc(f[0])}</td><td style="white-space:pre-wrap;word-break:break-word">${esc(f[1])}</td><td><button class="small" onclick="finCopy(${i}, this)">Copy</button></td></tr>`).join("")}</table>`;
+  $("finBack").style.display = ""; }
+function finClose() { $("finBack").style.display = "none"; FIN = null; }
+document.addEventListener("keydown", e => { if (e.key === "Escape" && FIN) finClose(); });
+async function finCopy(i, b) { const t = FIN.fields[i][1];
+  try { await navigator.clipboard.writeText(t); }
+  catch (e) { const a = document.createElement("textarea"); a.value = t; $("fin").appendChild(a); a.select(); document.execCommand("copy"); a.remove(); }
+  b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy"; }, 1500); }
 async function mailDraft(id) { const r = await (await fetch("/api/jobs/" + id + "/mail")).json(); if (!r.ok) { toast(r.error || "No e-mail address."); return; }
   location.href = "mailto:" + encodeURIComponent(r.to) + "?subject=" + encodeURIComponent(r.subject) + "&body=" + encodeURIComponent(r.body);
   toast("Your mail program opens with the letter. Attach your CV" + (r.cv ? " (" + r.cv + ")" : "") + " and send it yourself."); }

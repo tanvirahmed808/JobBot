@@ -435,7 +435,7 @@ def api_state():
 NEED_KINDS = [
     ("maybe", r"it is probably sent|it may be sent", "Send was clicked, but the site did not say that it took the application",
      "Do NOT press Try again first. Look at the tab the bot left open and at your e-mail: when a confirmation came, press \"I applied\". Only when nothing arrived, send it again."),
-    ("captcha", r"captcha", "Stopped at a captcha", "The form is filled. Open the job and solve the captcha yourself - the bot never solves captchas."),
+    ("captcha", r"captcha", "Stopped at a captcha", "Press Show, then \"Finish it myself\": the form opens in your own browser with every answer ready to copy. In the bot's window a captcha often says \"error\" even when you solve it: the site sees that a program drives that browser."),
     ("code", r"security code", "A security code was not typed in time", "Press Try again and type the code the site e-mails you into the box on this Dashboard."),
     ("account", r"needs an account|asks for a login|account / login|wants a password|shows the login again|did not take the (login|sign-up)|account there|make the account yourself",
      "The site wants an account or a login", "Apply there yourself, then press \"I applied\" on the job. (With \"Make accounts for me\" under Settings the bot makes and uses an account per site; passwords you made yourself it never types.)"),
@@ -867,6 +867,46 @@ def api_jobs():
         else:
             undated += 1
     return jsonify(ok=True, rows=rows[:LIST_MAX], total=len(rows), days=days, undated=undated, places=places)
+
+
+def _cv_of(job_id, job):
+    """The file a job gets: the CV made for it, else the one for its country, else the usual one."""
+    path = tailor.made_for(job_id)
+    if not path:
+        rel = config.cv_for(job, config.get("profile")).get("cv_path")
+        path = db.abs_path(rel) if rel else ""
+    return path if path and os.path.isfile(path) else ""
+
+
+@app.get("/api/jobs/<int:job_id>/finish")
+def api_job_finish(job_id):
+    """Everything you need to finish a job by hand in your own browser: the form's address and the answers to copy."""
+    job = db.q("SELECT * FROM jobs WHERE id=?", (job_id,))
+    if not job:
+        return jsonify(ok=False, error="No such job."), 404
+    job, kept = job[0], db.q("SELECT url, fields FROM filled WHERE job_id=?", (job_id,))
+    said = re.search(r"company site: (https?://\S+)", job["note"] or "")
+    url = (kept[0]["url"] if kept else "") or (said.group(1) if said else "") or job["url"] or ""
+    fields = json.loads(kept[0]["fields"] or "[]") if kept else []
+    from_form = bool(fields)
+    if not fields:   # a job from before this was kept, or no form was reached: your details and the answers you gave for it
+        p = config.get("profile")
+        fields = [[n, str(p[k])] for k, n in (("first_name", "First name"), ("last_name", "Last name"), ("email", "E-mail"), ("phone", "Phone"),
+                  ("address", "Address"), ("postal_code", "Postcode"), ("city", "City"), ("country", "Country"), ("linkedin", "LinkedIn")) if p.get(k)]
+        fields += [[r["text"], r["answer"]] for r in db.q("""SELECT q.text, q.answer FROM job_questions jq JOIN questions q ON q.id=jq.question_id
+                   WHERE jq.job_id=? AND IFNULL(q.answer,'')<>''""", (job_id,)) if not re.search(r"pass ?wor[dt]|kennwort", r["text"], re.I)]
+    return jsonify(ok=True, title=job["title"] or "", company=job["company"] or "", url=url if re.match(r"https?://", url) else "",
+                   fields=fields, from_form=from_form, cv=os.path.basename(_cv_of(job_id, job)))
+
+
+@app.get("/api/jobs/<int:job_id>/mycv")
+def api_job_mycv(job_id):
+    """The CV for this job as a download, to attach it yourself."""
+    job = db.q("SELECT * FROM jobs WHERE id=?", (job_id,))
+    path = _cv_of(job_id, job[0]) if job else ""
+    if not path:
+        return Response("No CV is stored.", status=404, mimetype="text/plain")
+    return send_file(path, as_attachment=True, download_name=os.path.basename(path))
 
 
 @app.get("/api/jobs/<int:job_id>/cv")

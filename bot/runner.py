@@ -594,6 +594,17 @@ def _park(ctx, page, parked):
     return tab
 
 
+def _keep_filled(ctx, page, parked, job):
+    """The bot could not finish this job: keep the address of the form and what it had filled in, so that you can finish
+    it in your own browser (Jobs: "Finish it myself") without looking every answer up again."""
+    opened = [t for t in ctx.pages if t is not page and t not in parked and t not in _pinned and not t.is_closed()]
+    tab = opened[-1] if opened else page
+    if not re.match(r"https?://", tab.url or ""):
+        return
+    db.x("INSERT OR REPLACE INTO filled(job_id,url,fields,ts) VALUES(?,?,?,?)",
+         (job["id"], tab.url, json.dumps(forms.snapshot(tab), ensure_ascii=False), time.time()))
+
+
 def _park_job(ctx, page, parked, job):
     """Leave the page open for you, and watch what you do there (setting "learn_from_me")."""
     tab = _park(ctx, page, parked)
@@ -886,6 +897,11 @@ def _session(p):
                 _wait_online()
                 _sleep(30)
                 continue
+            if result == "needs_you":
+                try:
+                    _keep_filled(ctx, page, parked, job)
+                except Exception:
+                    pass
             if result == "needs_you" and run.get("stuck_keep_tab"):
                 try:
                     _park_job(ctx, page, parked, job)

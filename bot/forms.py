@@ -795,6 +795,25 @@ def type_code(page, code):
     return got.replace(" ", "") == code
 
 
+def snapshot(page):
+    """What stands in the form right now, as [[question, answer]]: shown to you when you finish the job in your own
+    browser. Never a password, never an empty box."""
+    out = []
+    for f in extract(page):
+        label, kind = re.sub(r"\s+", " ", f.get("label") or "").strip(), f["kind"]
+        if f.get("input_type") == "password" or kind == "file" or not label or re.search(r"pass ?wor[dt]|kennwort", label, re.I):
+            continue
+        if kind == "checkbox":
+            value = "tick it" if f.get("checked") else ""
+        elif kind == "checkgroup":
+            value = ", ".join(o["label"] for o in f["options"] if o.get("checked"))
+        else:
+            value = f.get("value") or ""
+        if str(value).strip():
+            out.append([label[:300], str(value)[:4000]])
+    return out
+
+
 def wait_captcha(page, minutes, status_cb=None):
     """Never solves a captcha. Waits for auto-pass or for YOU to solve it in the browser window."""
     deadline = time.time() + max(0.2, minutes) * 60

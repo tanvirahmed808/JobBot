@@ -224,3 +224,9 @@ where you can change it. On the real history (189 questions) the defaults cover 
 
 A tick box: LinkedIn is asked with its own "Remote" filter and the word "remote"; portal searches get the word "remote".
 Jobs that are in the queue already are not touched.
+
+## Finish it myself (jobs stopped at a captcha)
+
+In the bot's window a captcha can answer "error" even when YOU solve it: the site sees that a program drives that
+browser. The bot does not hide that. Instead, Jobs -> "Finish it myself" opens the form in your own browser, with every
+answer the bot had filled in ready to copy, and the right CV to download. Passwords are never kept there.
