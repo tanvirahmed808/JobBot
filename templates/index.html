@@ -117,7 +117,7 @@
   <select id="startTarget" title="Where should the bot apply?" style="display:none"><option value="all">Apply everywhere</option></select>
   <select id="startDays" title="Only jobs that were posted in this time" onchange="saveDays()" style="display:none"></select>
   <label id="startRemoteBox" title="Only look for jobs that can be done from home" style="display:none;align-items:center;gap:5px;white-space:nowrap;cursor:pointer"><input type="checkbox" id="startRemote" style="width:auto" onchange="saveRemote(this.checked)"> Remote only (all countries)</label>
-  <label id="startAutoBox" title="A question nobody answered yet is answered from your Skills, your CV and your earlier answers. Permits, visa, citizenship, salary and consents are still asked." style="display:none;align-items:center;gap:5px;white-space:nowrap;cursor:pointer"><input type="checkbox" id="startAuto" style="width:auto" onchange="saveAuto(this.checked)"> Answer questions by itself</label>
+  <label id="startAutoBox" title="A question nobody answered yet is answered from your Skills, your CV and your earlier answers. Permits, visa, citizenship, salary and consents are still asked." style="display:none;align-items:center;gap:5px;white-space:nowrap;cursor:pointer"><input type="checkbox" id="startAuto" style="width:auto" onchange="saveAuto(this.checked)"> Auto answers</label>
   <button class="primary" id="startBtn" onclick="startBot()">Start</button>
   <button class="danger" id="stopBtn" onclick="stopBot()">Stop</button>
   <span id="who" class="hint" style="margin:0"></span>

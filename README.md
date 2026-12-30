@@ -212,7 +212,7 @@ Germany. A job without a place gets the usual CV.
 
 ## Answer new questions by itself (setting, OFF unless you switch it on)
 
-A question nobody answered yet normally stops the job until you answer it. Switch it on with the tick box next to Start
+A question nobody answered yet normally stops the job until you answer it. Switch it on with the tick box "Auto answers" next to Start
 (or in Settings). The answer then comes from what you told the bot:
 
 - **Experience with X**: X is in your Skills or in one of your CVs - Yes. Nothing of it is there - No, or 0 years. Only
@@ -229,6 +229,12 @@ can change it. With the setting off, the Questions tab has these answers filled 
 
 LinkedIn Easy Apply: when LinkedIn stays on a step, a box it needs was not marked as required. The bot then fills (or asks)
 every empty box and tries once more; if it still stays, the job's note says which box and what LinkedIn says.
+
+## Demo for a screenshot (start_demo.bat)
+
+`start_demo.bat` opens the dashboard at http://127.0.0.1:5006 with a made-up "Demo User", companies and jobs, and the
+label "Demo data" on every page. It has its own folder `data_demo/` (made new at every start) and never opens `data/`. It
+can only be looked at: the bot does not start, nothing is saved, no other site is opened. It can run next to the real one.
 
 ## Remote jobs only (Search & countries)
 
