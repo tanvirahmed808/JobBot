@@ -138,6 +138,13 @@
     <div class="row" id="queueRow"></div>
     <div id="needs"></div>
     <div class="row" id="places"></div>
+    <h2>Applied: which day, where</h2>
+    <div class="row">
+      <span>From</span><input type="date" id="dayFrom" onchange="loadDays(true)" style="width:auto"> <span>to</span><input type="date" id="dayTo" onchange="loadDays(true)" style="width:auto">
+      <button class="small" onclick="dayRange()">Overall</button><button class="small" onclick="dayRange(0, 0)">Today</button><button class="small" onclick="dayRange(1, 1)">Yesterday</button>
+      <button class="small" onclick="dayRange(6, 0)">Last 7 days</button><button class="small" onclick="dayRange(29, 0)">Last 30 days</button>
+    </div>
+    <div id="days"></div>
     <div id="countries"></div>
     <div id="report"></div>
     <div id="improveBox"></div>
@@ -725,6 +732,23 @@ function jobPlaces(list, keep) { const sel = $("jobPlace"), had = sel.value;
   let html = `<option value="">All places</option>` + list.map(s => opt(s.place, keep ? null : s.n)).join("");
   if (had && !list.some(s => s.place === had)) html += opt(had, keep ? null : 0);   // the chosen one stays chosen
   if (sel._html !== html) { sel._html = html; sel.innerHTML = html; sel.value = had; } }
+// Dashboard: on which day the applications went where - overall, or for the dates you pick
+let DAYS_FOR = "";
+function dayRange(a, b) { const day = n => { const d = new Date(); d.setDate(d.getDate() - n); return isoDay(d); };
+  $("dayFrom").value = a === undefined ? "" : day(a); $("dayTo").value = b === undefined ? "" : day(b); loadDays(true); }
+async function loadDays(now, count) { if (count !== undefined) loadDays.n = count;
+  const from = $("dayFrom").value, to = $("dayTo").value, key = [from, to, loadDays.n, isoDay(new Date())].join("|");
+  if (!now && key === DAYS_FOR) return;   // nothing new
+  const r = await api(`/api/applied?from=${from}&to=${to}`); if (from !== $("dayFrom").value || to !== $("dayTo").value) return;   // you picked other dates meanwhile
+  if (!r.ok) { setHTML($("days"), `<p class="hint">${esc(r.error || "Could not load this.")}</p>`); return; }
+  DAYS_FOR = key;
+  const where = l => l.map(p => `${esc(p.place)}: <b>${p.n}</b>`).join(" · "), name = d => d ? new Date(d + "T12:00").toLocaleDateString([], { weekday: "short", day: "numeric", month: "short", year: "numeric" }) : "Day not known";
+  setHTML($("days"), `<p style="margin:8px 0"><b>${r.total}</b> application(s) ${from || to ? "on these dates" : "overall"}${r.total ? " &nbsp; " + where(r.places) : ""}</p>`
+    + (r.total ? `<p class="hint" style="margin:0 0 8px">${r.countries.map(c => `${esc(c.country || "No country")}: ${c.n}`).join(" · ")}</p>
+      <table class="plain"><tr><th>Day</th><th>Applied</th><th>Where</th><th></th></tr>` + r.days.slice(0, 60).map(d =>
+      `<tr><td style="white-space:nowrap">${esc(name(d.day))}</td><td><b>${d.n}</b></td><td>${where(d.places)}</td><td>${d.day ? `<button class="small" onclick="openDay('${d.day}')">Show jobs</button>` : ""}</td></tr>`).join("") + `</table>`
+      + (r.days.length > 60 ? `<p class="hint">The newest 60 days are listed: pick dates to see older ones.</p>` : "") : "")); }
+function openDay(d) { openJobs("applied"); $("jobFrom").value = $("jobTo").value = d; loadJobs(); }
 function jobRange(fromDaysAgo, toDaysAgo) { const day = n => { const d = new Date(); d.setDate(d.getDate() - n); return isoDay(d); };
   $("jobFrom").value = fromDaysAgo === undefined ? "" : day(fromDaysAgo); $("jobTo").value = toDaysAgo === undefined ? "" : day(toDaysAgo); jobDatesChanged(); }
 function jobDatesChanged() { if ($("jobFrom").value || $("jobTo").value) $("jobFilter").value = "applied"; loadJobs(); }
@@ -869,6 +893,7 @@ async function refresh() {
   const c = st.counts, t = (k, l) => `<div class="tile k-${k}${c[k] ? "" : " zero"}" onclick="openJobs('${k}')" title="Show these jobs"><b>${c[k] || 0}</b><span>${l}</span></div>`;
   setHTML($("tiles"), `<div class="tile k-today${st.applied_today ? "" : " zero"}" onclick="openJobs('applied', true)" title="Show these jobs"><b>${st.applied_today}</b><span>applied today</span></div>` + t("applied","applied in total") + t("new","in the queue") + t("needs_answer","waiting for your answer") + t("needs_you","need you") + t("failed","failed") + t("skipped","skipped") + t("dry_run","dry run"));
   setHTML($("queueRow"), (c.new ? `<button onclick="clearQueue()">Clear queue (${c.new})</button>` : "") + HIDE.filter(([k]) => c[k]).map(([k, l]) => `<button onclick="hideJobs('${k}')">Clear ${l} (${c[k]})</button>`).join("") + (st.queue_cleared ? `<button onclick="restoreQueue()">Put ${st.queue_cleared} cleared job(s) back</button>` : "") + HIDE.filter(([k]) => (st.hidden || {})[k]).map(([k, l]) => `<button class="small" onclick="hideJobs('${k}', true)">Show ${l} again (${st.hidden[k]})</button>`).join(""));
+  loadDays(false, (c.applied || 0) + "/" + st.applied_today);
   // why jobs wait for you, reason by reason, with one button to send that kind back to the bot
   const ng = st.need_groups || [];
   setHTML($("needs"), ng.length && (S.run || {}).need_panel !== false ? `<div class="panel"><h2>Why ${c.needs_you || 0} job(s) need you</h2>` + ng.map(g =>

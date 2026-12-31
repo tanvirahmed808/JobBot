@@ -837,6 +837,24 @@ def jobs_list(args, sql, vals):
     return ([r for r in rows if r["place"] == want] if want else rows), places
 
 
+@app.get("/api/applied")
+def api_applied():
+    """On which day how many applications went where: overall, or from ... to ... (YYYY-MM-DD)."""
+    args = {"status": "applied", "from": request.args.get("from", ""), "to": request.args.get("to", "")}
+    try:
+        sql, vals = jobs_where(args)
+    except (ValueError, OverflowError, OSError):
+        return jsonify(ok=False, error="Dates must look like 2026-12-25."), 400
+    rows, places = jobs_list(args, sql, vals)
+    days, countries = {}, {}
+    for r in rows:
+        days.setdefault(time.strftime("%Y-%m-%d", time.localtime(r["applied_at"])) if r["applied_at"] else "", []).append(r)
+        c = (r["location"] or "").strip()
+        countries[c] = countries.get(c, 0) + 1
+    return jsonify(ok=True, total=len(rows), places=places, countries=[{"country": c, "n": countries[c]} for c in sorted(countries, key=lambda c: (-countries[c], c))],
+                   days=[{"day": d, "n": len(days[d]), "places": place_counts(days[d])} for d in sorted(days, reverse=True)])
+
+
 @app.get("/api/jobs")
 def api_jobs():
     try:

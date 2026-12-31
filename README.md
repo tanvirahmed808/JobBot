@@ -247,6 +247,17 @@ can only be looked at: the bot does not start, nothing is saved, no other site i
 "All countries" par click karke ek ya zyada countries tick karein: bot sirf wahin search aur apply karta hai. Baqi countries ki jobs
 queue mein rehti hain. Koi tick na ho to saari countries. Chalte hue bhi badal sakte hain: jo job chal rahi hai us ke baad lagta hai.
 
+## Kis din kahan apply hua
+
+Dashboard par "Applied: which day, where": overall ginti, ya From/to (Today, Yesterday, Last 7 days ...) chun kar sirf un dinon ki:
+har din kitni applications gayin aur kahan (LinkedIn, Personio, company site ...), aur mulk. "Show jobs" us din ki jobs kholta hai.
+
+## Mushkil field: baqi form phir bhi bharta hai
+
+Form mein aisi cheez ho jo sirf aap kar sakte hain (file jo bot ke paas nahi, password, na parhi jane wali list), to bot baqi sab
+bharta hai, kuch bhejta nahi, tab khula chhorta hai aur agli job par jata hai. Stop dabane par bot ka browser aur ye tabs band ho jate hain;
+"Finish it myself" bhare hue jawab phir bhi dikhata hai.
+
 ## Queue saaf karna
 
 Dashboard par "Clear queue" (Jobs tab mein bhi): intezar karne wali saari jobs hat jati hain aur kahin gini nahi jatin; kuch bheja ya delete nahi hota.

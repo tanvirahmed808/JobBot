@@ -653,9 +653,11 @@ def _past(f, v, labels):
 
 
 def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefilled=True, state=None):
-    """Fill every field we can. Raises NeedAnswers if a required field is unknown.
+    """Fill every field we can. Raises NeedAnswers if a required field is unknown, and NeedsYou if a field is one only you
+    can do (a file the bot does not have, a password, a list it cannot read) - after everything else is filled, so that
+    in the tab that stays open for you only that field is left.
     `state` remembers what was already uploaded for this job. Returns list of notes."""
-    notes, pending = [], []
+    notes, pending, stuck = [], [], []   # stuck: why a field is left for you
     state = state if state is not None else {}
     done = state.setdefault("uploaded", set())
     fields = extract(page, root)
@@ -693,7 +695,7 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
                 if d["which"] == "cv":
                     raise NeedsYou(f"CV file not found: {path}")
                 if d["which"] == "video" and f.get("required") and not may_skip(f):
-                    raise NeedsYou(f"required upload the bot has no file for: {f['label'][:80]}")
+                    stuck.append(f"required upload the bot has no file for: {f['label'][:80]}")
                 continue
             try:
                 if not put_file(page, f["jb"], path):
@@ -712,7 +714,7 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
             except Exception as e:
                 notes.append(f"upload failed ({d['which']}): {str(e)[:80]}")
         elif f.get("required") and not may_skip(f):
-            raise NeedsYou(f"required upload the bot has no file for: {f['label'][:80]}")
+            stuck.append(f"required upload the bot has no file for: {f['label'][:80]}")
     if uploaded:
         page.wait_for_timeout(5000)
         fields = extract(page, root)
@@ -759,7 +761,7 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
         if f.get("unreadable"):
             # the options cannot be told apart, so any choice would be a guess
             if f.get("required") or linkedin:
-                raise NeedsYou(f"could not read the options of the question '{f['label'][:80]}' - nothing was guessed")
+                stuck.append(f"could not read the options of the question '{f['label'][:80]}' - nothing was guessed")
             continue
         if kind == "text" and f.get("combo"):
             f["linkedin"] = linkedin
@@ -774,7 +776,11 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
                 elif f.get("shown") and f.get("required"):
                     unread = True   # a dropdown that shows a value, but its list cannot be read
         labels = answers.option_labels(f)
-        d = _past(f, past[f["jb"]], labels) if f["jb"] in past else answers.decide(f, profile, skills, linkedin)
+        try:
+            d = _past(f, past[f["jb"]], labels) if f["jb"] in past else answers.decide(f, profile, skills, linkedin)
+        except NeedsYou as e:
+            stuck.append(str(e))
+            continue
         listed = kind in ("select", "radio", "checkgroup")
         # Outside LinkedIn an option that is already chosen is the page's own default (the first entry of a
         # list, a pre-ticked circle) - not something you chose. For a required question it does not count.
@@ -825,6 +831,8 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
                     db.improved(f"answered by your default instead of asking: \"{f['label'][:110]}\" = {own[:60]}", job_id)
                     d = answers.decide(f, profile, skills, linkedin)
                 if d is None:
+                    if stuck:
+                        continue   # you finish this form yourself anyway: no question about it on the Dashboard
                     qid = db.ask(f["label"], kind, labels, job_id)
                     pending.append(qid)
                     continue
@@ -869,6 +877,8 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
                             raise NeedsYou(f"your answer '{here[:60]}' is not one of the options of '{f['label'][:80]}' - nothing was guessed")
                         if not can_choose:
                             raise no_options
+                        if stuck:
+                            continue
                         if saved:
                             # The question has an answer, but this form offers other options. Answered before the
                             # bot knew any options? Then that question is opened again, with the options. Else it
@@ -899,13 +909,19 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
             elif a == "uncheck":
                 if f.get("checked"):
                     _untick(page, f["jb"])
-        except (NeedAnswers, NeedsYou):
+        except NeedAnswers:
             raise
+        except NeedsYou as e:
+            stuck.append(str(e))   # this one is yours; the fields after it are filled all the same
         except Exception as e:
             if f.get("required") and not OPTIONAL_RX.search(f["label"]) and not linkedin and d is not None and d["action"] in ("choose", "choose_index"):
                 # a required choice that could not be set would go out with whatever the page had chosen
-                raise NeedsYou(f"could not set '{f['label'][:80]}' - set it yourself ({str(e)[:60]})")
+                stuck.append(f"could not set '{f['label'][:80]}' - set it yourself ({str(e)[:60]})")
+                continue
             notes.append(f"could not fill '{f['label'][:50]}': {str(e)[:80]}")
+    if stuck:
+        more = list(dict.fromkeys(stuck))
+        raise NeedsYou(more[0] + "".join(" | also: " + x[:120] for x in more[1:4]) + " - the rest of this page is filled in")
     if pending:
         raise NeedAnswers(sorted(set(pending)))
     return notes
