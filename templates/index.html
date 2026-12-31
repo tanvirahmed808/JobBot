@@ -336,6 +336,7 @@
 let SETUP_DONE = true;
 const ALL_TABS = [["home","Dashboard"],["questions","Questions"],["jobs","Jobs"],["search","Search & countries"],["skills","Skills"],["profile","Profile & answers"],["portals","Job portals"],["run","Settings"],["setup","Learn from CV"]];
 const RUN_LABELS = { dry_run:"Dry run: fill forms but do NOT submit", linkedin_enabled:"Use LinkedIn (Easy Apply)", linkedin_external:"LinkedIn jobs without Easy Apply: apply on the company's own site", linkedin_daily_limit:"LinkedIn Easy Apply per day (LinkedIn itself stops at about 30)",
+  linkedin_guard:"Watch for LinkedIn warnings: too many pages = 20 minutes rest, then slowly; a warning, a security check or a second time = LinkedIn is left alone until tomorrow. The queue is kept",
   queue_first:"First the queue, then the search: new jobs are searched only when every waiting job was worked on",
   limit_external:"Daily limit on company sites and other portals: ticked = stop at the number below, not ticked = no limit (Easy Apply always keeps its own number)",
   external_daily_limit:"Applications per day on company sites and other portals (also jobs found on LinkedIn)", delay_min_sec:"Pause between applications: min seconds", delay_max_sec:"Pause between applications: max seconds",
@@ -494,7 +495,7 @@ async function loadSettings() {
   $("s_days").value = S.search.posted_within_days; $("s_exclude").value = S.search.exclude_title; $("s_include").value = S.search.include_title; $("s_remote").checked = !!S.search.remote_only; remoteBoxes(S.search.remote_countries || []);
   $("s_countries").oninput = () => remoteBoxes(remoteChosen()); $("s_remote").onchange = () => remoteBoxes(remoteChosen());
   // the settings in groups, so each one is found where you look for it; a setting no group names goes under "Other"
-  const GROUPS = [["Applying", ["make_accounts","dry_run","linkedin_enabled","linkedin_external","queue_first","linkedin_daily_limit","limit_external","external_daily_limit","delay_min_sec","delay_max_sec","work_hours","skip_optional","reuse_similar_answers","translate_questions"]],
+  const GROUPS = [["Applying", ["make_accounts","dry_run","linkedin_enabled","linkedin_external","linkedin_guard","queue_first","linkedin_daily_limit","limit_external","external_daily_limit","delay_min_sec","delay_max_sec","work_hours","skip_optional","reuse_similar_answers","translate_questions"]],
     ["Answer new questions by itself (from your Skills, CV and earlier answers - never guessed for permits, visa, citizenship, salary, consents)", ["auto_answer","auto_experience","auto_unclear","auto_years","auto_text"]],
     ["Which jobs to apply to", ["one_per_company","min_match_percent","review_below_percent","skip_no_sponsorship","min_salary_year","skip_old_jobs","blocked_companies","skip_if_text"]],
     ["CV and cover letter", ["tailor_cv","tailor_cover","cover_template"]],
@@ -647,6 +648,7 @@ async function startBot(target) { target = target || $("startTarget").value; if 
   const r = await api("/api/start", { target }); if (!r.ok && r.error) alert(r.error); refresh(); }
 async function sendCode() { const r = await fetch("/api/code", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ code: $("codeBox").value }) }).then(r => r.json()).catch(() => ({ ok:false, error:"Could not send." }));
   if (r.ok) refresh(); else $("codeMsg").textContent = r.error || "Could not send."; }
+async function linkedinOk() { if (!confirm("Did you look at LinkedIn yourself, and is there no warning any more? Going on too early can cost you the account.")) return; await api("/api/linkedin_ok", {}); refresh(); }
 async function loggedIn() { await api("/api/continue", {}); refresh(); }
 const targetName = t => t === "all" ? "everything" : t === "linkedin" ? "LinkedIn" : t.replace(/^portal:/, "");
 function renderTargets(st) {
@@ -870,6 +872,9 @@ async function refresh() {
   let banners = "";
   if (st.code_wait) banners += `<div class="banner"><b>${esc(st.code_wait)}</b> e-mailed you a security code. Type it here and the bot sends the application: <input id="codeBox" style="width:150px" autocomplete="one-time-code" onkeydown="if (event.key === 'Enter') sendCode()"> <button class="primary" onclick="sendCode()">Send code</button> <span id="codeMsg" class="hint"></span></div>`;
   if (st.login_wait) banners += `<div class="banner">The bot is waiting at <b>${esc(st.login_wait)}</b>. Log in there in the bot's browser window, then press <button class="primary" onclick="loggedIn()">I am logged in</button></div>`;
+  const lg = st.linkedin_guard || {}, lgAt = t => new Date(t * 1000).toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  if (lg.rests) banners += `<div class="banner"><b>LinkedIn warned.</b> ${esc(lg.why)}<br>The bot leaves LinkedIn alone until ${esc(lgAt(lg.until))}; the jobs stay in the queue. Look at LinkedIn yourself first. If everything is fine there: <button onclick="linkedinOk()">Go on, slowly</button></div>`;
+  else if (lg.slow) banners += `<div class="hint" style="margin:0 0 10px">LinkedIn warned earlier: the bot works slowly there until ${esc(lgAt(lg.slow_until))}.</div>`;
   if (!st.files.cv_path) banners += `<div class="banner">No CV file found. Upload it under "Profile & answers" before starting.</div>`;
   if (S.run && S.run.dry_run) banners += `<div class="banner">Dry run is ON: forms are filled but nothing is submitted. Turn it off under "Settings" when you are happy with how the bot fills forms.</div>`;
   if (st.captcha_jobs) banners += `<div class="banner">${st.captcha_jobs} job(s) are filled and stopped at a captcha. <button onclick="openJobs('captcha')">Show them</button></div>`;

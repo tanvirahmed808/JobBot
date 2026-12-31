@@ -13,7 +13,7 @@ from . import answers, ats, brain, config, db, discover, forms, linkedin, mailbo
 # target: where this run searches and applies. "all" = everything that is switched on,
 # "linkedin" = LinkedIn only, "portal:<name>" = that one job portal only.
 # Every user has an own bot with an own browser: all of this exists once per user (see db.PerUser).
-state = db.PerUser(lambda: {"running": False, "status": "stopped", "thread": None, "linkedin_limit_day": None, "easy_limit_day": None, "user_id": None,
+state = db.PerUser(lambda: {"running": False, "status": "stopped", "thread": None, "linkedin_limit_day": None, "easy_limit_day": None, "li_lost": False, "user_id": None,
                             "target": "all", "login_wait": "", "debug_port": None, "beat": 0.0, "kicked": None, "gen": 0})
 _me = threading.local()   # the bot thread knows which start of the bot it belongs to
 
@@ -435,7 +435,7 @@ def _next_job(run, target="all", search=None):
     # a run on one target only takes jobs of that target; choosing LinkedIn as the target switches it on for this run
     li_on = run.get("linkedin_enabled") if target == "all" else target == "linkedin"
     easy_ok, ext_ok = day_left(run)
-    if li_on and state["linkedin_limit_day"] != today and (easy_ok or ext_ok and run.get("linkedin_external")):
+    if li_on and state["linkedin_limit_day"] != today and not rests(run) and (easy_ok or ext_ok and run.get("linkedin_external")):
         # LinkedIn's own daily limit is for Easy Apply only: a job on the company's own site goes on after it.
         # (badge: what LinkedIn's list said about the job; not known = it is looked at once, see linkedin.NotToday)
         kind = "" if easy_ok and ext_ok else " AND source<>'linkedin_external' AND IFNULL(badge,'')<>'none'" if easy_ok \
@@ -518,6 +518,9 @@ def _apply_one(page, job, run):
         db.log(f"NEEDS YOU: {label} - {e}", "warn")
         notify.event(run, f"Needs you: {label} - {e}")
         return "needs_you"
+    except linkedin.Warned as e:
+        warned(e, run)
+        return "later"
     except linkedin.NotToday:
         db.log(f"LATER: {label} - today's number for this kind of job is used up, it stays in the queue")
         return "later"
@@ -547,10 +550,54 @@ def _apply_one(page, job, run):
         db.log(traceback.format_exc()[-800:], "debug")
 
 
+# ---- LinkedIn warns: the bot takes it seriously. Kept in the database, so that a new start does not forget it ----
+SLOW_PAUSE = (25, 70)     # seconds between two jobs, and between two searches, after LinkedIn said it was too much
+REST_MIN = 20             # minutes without LinkedIn after the first "too many"
+
+
+def guard():
+    """{"until": no LinkedIn before, "slow_until": slowly before, "why": what LinkedIn showed}"""
+    g = db.get_setting("linkedin_guard_state") or {}
+    return {"until": float(g.get("until") or 0), "slow_until": float(g.get("slow_until") or 0), "why": g.get("why") or "", "at": float(g.get("at") or 0)}
+
+
+def warned(e, run):
+    """What to do about linkedin.Warned. The job or search it happened on is not at fault and stays as it was."""
+    now, g = time.time(), guard()
+    if e.level == "login":
+        state["li_lost"] = True
+        db.log("LinkedIn logged the bot out - log in again in the bot's browser window. The jobs stay in the queue", "warn")
+        return
+    again = e.level == "slow" and now < g["slow_until"]     # it said so today already
+    stop = e.level == "stop" or again
+    tomorrow = time.mktime(time.localtime(now)[:2] + (time.localtime(now).tm_mday + 1, 0, 5, 0, 0, 0, -1))
+    until = max(tomorrow, now + 12 * 3600) if stop else now + REST_MIN * 60
+    db.set_setting("linkedin_guard_state", {"until": until, "slow_until": until + 24 * 3600 if stop else now + 24 * 3600, "why": str(e)[:300], "at": now})
+    when = time.strftime("%d.%m. %H:%M", time.localtime(until))
+    db.log(f"LINKEDIN WARNING: {e} - the bot leaves LinkedIn alone until {when}, then goes on slowly. The jobs stay in the queue", "error")
+    notify.event(run, f"LinkedIn warning: {e}. The bot leaves LinkedIn alone until {when}")
+
+
+def guard_clear():
+    """You looked at LinkedIn yourself and say it is fine: go on - slowly for the rest of the day."""
+    g = guard()
+    db.set_setting("linkedin_guard_state", {"until": 0, "slow_until": max(g["slow_until"], time.time() + 24 * 3600) if g["until"] else g["slow_until"], "why": g["why"], "at": g["at"]})
+
+
+def rests(run):
+    return run.get("linkedin_guard", True) is not False and time.time() < guard()["until"]
+
+
+def slowly(run):
+    return run.get("linkedin_guard", True) is not False and time.time() < guard()["slow_until"]
+
+
 def pause_after(result, status_now, source, run):
     """Seconds before the next job. The long pause (settings) follows an Easy Apply that was sent; where nothing went out, or it
     went to a company's own site (each time another one), it is the pause between two searches."""
     low = int(run.get("delay_min_sec", 25))
+    if source.startswith("linkedin") and slowly(run):
+        return random.randint(max(low, SLOW_PAUSE[0]), max(low, SLOW_PAUSE[1], int(run.get("delay_max_sec", 70))))
     if result == "review" or status_now == "skipped":
         return random.randint(5, 10)
     if status_now in ("needs_you", "needs_answer", "failed", "new") or source == "linkedin_external":
@@ -885,6 +932,10 @@ def _session(p):
                 use_li = target == "linkedin"
                 use_portals = [dict(p_, enabled=True) for p_ in portals if "portal:" + (p_.get("name") or "") == target]
 
+            if state["li_lost"]:
+                state["li_lost"] = li_ready = False
+            if rests(run):
+                use_li = False
             # jobs that already wait are applied to first, the search for new ones comes when none of them is left (for today)
             first_apply = (last_discover == 0 or run.get("queue_first", True) is not False) and bool(_next_job(run, target, search))
             if first_apply and "first" not in logged_in:
@@ -896,7 +947,8 @@ def _session(p):
                     if use_li:
                         li_ready = linkedin.ensure_login(page, status, stop_event)
                         if li_ready:
-                            linkedin.SEARCH_PAUSE = search_pause(run)
+                            linkedin.SEARCH_PAUSE = SLOW_PAUSE if slowly(run) else search_pause(run)
+                            linkedin.GUARD["on"] = run.get("linkedin_guard", True) is not False
                             found += linkedin.discover(page, search, status, stop_event,
                                                        easy_only=not run.get("linkedin_external"))
                         else:
@@ -907,6 +959,8 @@ def _session(p):
                                 _wait_login(page, p_)
                                 logged_in.add(p_["login_url"])
                     found += discover.run(page, use_portals, search, status, stop_event)
+                except linkedin.Warned as e:
+                    warned(e, run)
                 except Exception as e:
                     if "has been closed" in str(e):
                         raise
@@ -932,7 +986,8 @@ def _session(p):
                     state["linkedin_limit_day"] = time.strftime("%Y-%m-%d")
                     continue
             if not job:
-                status("idle: no new jobs (waiting for next discovery, new links, or your answers)")
+                status("LinkedIn warned: the bot leaves it alone until " + time.strftime("%d.%m. %H:%M", time.localtime(guard()["until"])) + ", the jobs stay in the queue"
+                       if rests(run) else "idle: no new jobs (waiting for next discovery, new links, or your answers)")
                 _sleep(30)
                 continue
             db.working_on["job"] = job["id"]

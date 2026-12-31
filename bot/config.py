@@ -51,6 +51,7 @@ DEFAULT_RUN = {
     "linkedin_enabled": True,
     "linkedin_external": True,    # LinkedIn jobs without Easy Apply: apply on the company's own site
     "linkedin_daily_limit": 30,   # Easy Apply only (LinkedIn itself stops at about this number)
+    "linkedin_guard": True,       # LinkedIn answers slowly, warns or wants a check: the bot slows down, or leaves LinkedIn alone until tomorrow
     "queue_first": True,          # jobs that wait are all applied to before new ones are searched; off: a search every "discover_every_minutes"
     "limit_external": True,       # off: no daily limit on company sites and other portals (Easy Apply keeps its own)
     "external_daily_limit": 40,   # on company sites and other portals, jobs found on LinkedIn included

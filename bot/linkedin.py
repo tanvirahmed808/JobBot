@@ -18,6 +18,48 @@ class DailyLimit(Exception):
     everything = False
 
 
+class Warned(Exception):
+    """LinkedIn itself says that something is wrong. level: "slow" (too many pages), "stop" (a warning, a security check), "login"."""
+    def __init__(self, level, what):
+        super().__init__(what)
+        self.level = level
+
+
+# What LinkedIn writes in a window, a notice or on a page that holds nothing else - never looked for in the text of a job
+WARN_RX = re.compile(r"unusual (activity|traffic)|suspicious activity|automated (tools?|activity|software|access)|third[- ]party (software|tools?|extensions?)|"
+                     r"(account|access).{0,40}\b(restricted|limited|suspended|locked)|temporarily (restricted|limited|blocked)|security (verification|check)|"
+                     r"verify (that )?(it'?s you|you'?re (a )?human|your identity)|not a robot|"
+                     r"ungewöhnliche aktivität|automatisierte|konto.{0,40}(eingeschränkt|gesperrt)|sicherheits(überprüfung|check)|bestätigen sie.{0,30}identität", re.I)
+SLOW_RX = re.compile(r"too many requests|\b429\b|zu viele anfragen|HTTP ERROR 999", re.I)
+NOTICES_JS = r"""() => { const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const own = /Easy Apply|Apply to |Einfach bewerben|Bewerbung bei/i;
+  const out = [...document.querySelectorAll('[role="dialog"],[role="alertdialog"],[role="alert"],.artdeco-modal,.artdeco-toast-item')].filter(vis)
+    .map(e => (e.innerText || '').trim()).filter(t => t && t.length < 1500 && !own.test(t.slice(0, 200)));
+  const all = (document.body ? document.body.innerText : '').trim();
+  return { notices: out.slice(0, 6), page: all.length < 1500 ? all : '' }; }"""
+
+
+def look(page, response=None):
+    """Raises Warned when LinkedIn shows that it is too much for it, warns, or logged you out."""
+    if re.search(r"/checkpoint", page.url):
+        raise Warned("stop", "LinkedIn wants a security check")
+    if re.search(r"/login|/authwall|/uas/|/signup", page.url):
+        raise Warned("login", "LinkedIn logged out")
+    code = getattr(response, "status", None)
+    if code in (429, 999):
+        raise Warned("slow", f"LinkedIn answered with {code} (too many pages in a short time)")
+    try:
+        seen = page.evaluate(NOTICES_JS)
+    except Exception:
+        return
+    for text in seen["notices"] + [seen["page"]]:
+        m = WARN_RX.search(text)
+        if m:
+            raise Warned("stop", "LinkedIn shows: \"" + re.sub(r"\s+", " ", text)[:220] + "\"")
+    if SLOW_RX.search(seen["page"]):
+        raise Warned("slow", "LinkedIn says: too many requests")
+
+
 class NotToday(Exception):
     """This job is of the kind (Easy Apply / company site) whose daily number is used up: it stays in the queue."""
 
@@ -337,6 +379,9 @@ def search_pages(kw, country, search, easy_only, new_first=True):
     return out
 
 
+GUARD = db.PerUser(lambda: {"on": True})     # setting "linkedin_guard", for the search
+
+
 def discover(page, search, status, stop, easy_only=True):
     """Add jobs matching the search settings: Easy Apply only, or (easy_only=False) also the ones
     that are applied to on the company's site. Returns number of new jobs."""
@@ -367,8 +412,10 @@ def discover(page, search, status, stop, easy_only=True):
                         return added
                 searched = True
                 try:
-                    page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                    answer = page.goto(url, wait_until="domcontentloaded", timeout=45000)
                     page.wait_for_timeout(random.randint(3500, 6500) if SEARCH_PAUSE[1] else 3500)   # a look at the page first
+                    if GUARD["on"]:
+                        look(page, answer)
                     note = close_note(page)
                     for _ in range(8 if kind == "new" else 5):
                         page.mouse.move(350, 500)
@@ -377,6 +424,8 @@ def discover(page, search, status, stop, easy_only=True):
                     note = close_note(page) or note   # it may only show once the list is loaded
                     cards = page.evaluate(CARDS_JS)
                     here = page.url
+                except Warned:
+                    raise
                 except Exception as e:
                     if "has been closed" in str(e):
                         raise   # the bot's browser window is gone: nothing more can be searched
@@ -444,10 +493,12 @@ def apply(page, job, profile, skills, run, status):
     """Returns ('applied'|'dry_run'|'skipped', note). Raises NeedAnswers / NeedsYou / DailyLimit.
     With run['linkedin_external'] a job without Easy Apply is applied to on the company's site (ats.apply)."""
     cv_name = os.path.basename(profile.get("cv_path") or "")
-    page.goto(job["url"], wait_until="domcontentloaded", timeout=45000)
+    answer = page.goto(job["url"], wait_until="domcontentloaded", timeout=45000)
     page.wait_for_timeout(3500)
-    if re.search(r"/login|/authwall|/checkpoint", page.url):
-        raise NeedsYou("LinkedIn logged out - log in again in the bot's browser")
+    if run.get("linkedin_guard", True) is not False:
+        look(page, answer)
+    elif re.search(r"/login|/authwall|/checkpoint", page.url):
+        raise Warned("login", "LinkedIn logged out")     # the job is not at fault: it stays in the queue
     if not job.get("company"):
         try:  # the tab title of a LinkedIn job reads "Job title | Company | LinkedIn"
             m = re.match(r"(?:\(\d+\+?\)\s*)?.+ \| (.+?) \| LinkedIn\s*$", page.title() or "")
@@ -513,6 +564,8 @@ def apply(page, job, profile, skills, run, status):
     if st and st["limit"]:
         raise DailyLimit()
     if not st or not st["open"]:
+        if run.get("linkedin_guard", True) is not False:
+            look(page)
         seen = page.evaluate(SEEN_JS)
         db.log(f"Easy Apply window did not open. Address: {page.url[:150]} - on the page: {json.dumps(seen, ensure_ascii=False)[:3000]}", "debug")
         NOT_OPEN["n"] += 1

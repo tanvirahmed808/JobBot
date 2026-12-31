@@ -428,7 +428,8 @@ def api_state():
                    target=runner.state["target"] if mine else "all", login_wait=runner.state["login_wait"] if mine else "", code_wait=forms.CODE["want"] if mine else "",
                    pending_questions=pending, files=files, setup_done=bool(db.get_setting("setup_done")),
                    user={"email": user["email"], "name": user["name"], "admin": user.get("role") == "admin"}, remote_view=runner.remote_view(),
-                   applied_today=db.applied_today("%"), linkedin_today=db.applied_today("linkedin%"))
+                   applied_today=db.applied_today("%"), linkedin_today=db.applied_today("linkedin%"),
+                   linkedin_guard=dict(runner.guard(), rests=runner.rests(config.get("run")), slow=runner.slowly(config.get("run"))))
 
 
 # why a job waits for the user, in a few plain groups: (key, what the note says, title, what to do)
@@ -711,6 +712,13 @@ def api_code():
     if runner.state["user_id"] != session["uid"] or not forms.CODE["want"]:
         return jsonify(ok=False, error="The bot is not waiting for a code any more - type it in the open tab yourself."), 409
     forms.CODE["value"] = code
+    return jsonify(ok=True)
+
+
+@app.post("/api/linkedin_ok")
+def api_linkedin_ok():
+    """LinkedIn warned and the bot stays away from it; you looked at LinkedIn yourself and say: go on."""
+    runner.guard_clear()
     return jsonify(ok=True)
 
 
