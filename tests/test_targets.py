@@ -43,7 +43,37 @@ check("target Personio takes only Personio jobs", nxt(PERSONIO) == pe)
 check("target Indeed takes only Indeed jobs", nxt(INDEED) == ind)
 db.set_job(ind, status="skipped")
 check("target with nothing left does not wander off to other sites", nxt(INDEED) is None)
-check("daily limit still counts", nxt(PERSONIO, external_daily_limit=0) is None and nxt("linkedin", linkedin_daily_limit=0) is None)
+check("daily limit still counts", nxt(PERSONIO, external_daily_limit=0) is None and nxt("linkedin", linkedin_daily_limit=0, linkedin_external=False) is None)
+
+# ---- Easy Apply and company sites have a number per day each ----
+db.x("UPDATE jobs SET status='skipped'")
+ez = db.add_job("https://www.linkedin.com/jobs/view/11/", "linkedin", "Easy job"); db.x("UPDATE jobs SET badge='easy' WHERE id=?", (ez,))
+co = db.add_job("https://www.linkedin.com/jobs/view/12/", "linkedin", "Company job"); db.x("UPDATE jobs SET badge='none' WHERE id=?", (co,))
+nxt2 = lambda **over: nxt("linkedin", linkedin_external=True, own_model=False, **over)
+check("both left: in the order they came", nxt2() == ez)
+check("Easy Apply used up: the job on the company site goes on", nxt2(linkedin_daily_limit=0) == co)
+check("company sites used up: Easy Apply goes on", nxt2(external_daily_limit=0) == ez)
+check("both used up, or company sites switched off: nothing", nxt2(linkedin_daily_limit=0, external_daily_limit=0) is None and nxt("linkedin", linkedin_external=False, linkedin_daily_limit=0) is None)
+check("no daily limit on company sites when it is switched off; Easy Apply keeps its own", nxt2(linkedin_daily_limit=0, external_daily_limit=0, limit_external=False) == co)
+done = db.add_job("https://www.linkedin.com/jobs/view/13/", "linkedin_external", "Sent"); db.set_job(done, status="applied", applied_at=time.time())
+check("one sent on a company site counts there, not for Easy Apply", nxt2(linkedin_daily_limit=1) == ez and nxt2(external_daily_limit=1) == ez and nxt2(linkedin_daily_limit=0, external_daily_limit=1) is None)
+def limit(everything):
+    def go(*a):
+        e = runner.linkedin.DailyLimit(); e.everything = everything; raise e
+    return go
+real_apply = runner.linkedin.apply
+row = lambda i: db.q("SELECT * FROM jobs WHERE id=?", (i,))[0]
+runner.linkedin.apply = limit(False); runner._apply_one(None, dict(row(ez)), dict(RUN))
+check("LinkedIn says stop: no Easy Apply today, company sites go on, the job stays", nxt2() == co and row(ez)["status"] == "new")
+runner.linkedin.apply = limit(True); runner._apply_one(None, dict(row(ez)), dict(RUN))
+check("LinkedIn opens nothing any more: left alone altogether", nxt2() is None)
+runner.state["easy_limit_day"] = runner.state["linkedin_limit_day"] = None
+seen = {}
+def later(page, job, profile, skills, run, status):
+    seen.update(run); raise runner.linkedin.NotToday()
+runner.linkedin.apply = later
+check("a job of the kind that is used up stays in the queue", runner._apply_one(None, dict(row(ez)), dict(RUN, linkedin_daily_limit=0)) == "later" and row(ez)["status"] == "new" and seen["_easy_full"] is True and seen["_ext_full"] is False)
+runner.linkedin.apply = real_apply
 
 # ---- the login wait ends when you say you are logged in (or when the bot is stopped) ----
 class Page:

@@ -50,8 +50,10 @@ DEFAULT_RUN = {
     "dry_run": True,              # fill forms but do NOT submit (turn off when you trust it)
     "linkedin_enabled": True,
     "linkedin_external": True,    # LinkedIn jobs without Easy Apply: apply on the company's own site
-    "linkedin_daily_limit": 30,   # Easy Apply and company-site applications of LinkedIn jobs together
-    "external_daily_limit": 40,
+    "linkedin_daily_limit": 30,   # Easy Apply only (LinkedIn itself stops at about this number)
+    "queue_first": True,          # jobs that wait are all applied to before new ones are searched; off: a search every "discover_every_minutes"
+    "limit_external": True,       # off: no daily limit on company sites and other portals (Easy Apply keeps its own)
+    "external_daily_limit": 40,   # on company sites and other portals, jobs found on LinkedIn included
     "delay_min_sec": 25,
     "delay_max_sec": 70,
     "captcha_wait_minutes": 3,    # bot waits for YOU to solve a captcha in the browser window

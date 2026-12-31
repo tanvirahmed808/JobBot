@@ -14,7 +14,12 @@ ROOT = '[data-jbroot="1"]'
 
 
 class DailyLimit(Exception):
-    pass
+    """LinkedIn takes no more Easy Apply today. everything=True: leave LinkedIn alone altogether."""
+    everything = False
+
+
+class NotToday(Exception):
+    """This job is of the kind (Easy Apply / company site) whose daily number is used up: it stays in the queue."""
 
 
 SEARCH_PAUSE = (8, 20)   # seconds between two search pages: an unhurried pace, easy on LinkedIn (Settings change it)
@@ -466,6 +471,12 @@ def apply(page, job, profile, skills, run, status):
         seen = re.sub(r"\s+", " ", top[max(0, done.start() - 60):done.end() + 60]).strip()
         return "applied", f"already applied earlier (LinkedIn shows: \"{seen}\")"
 
+    # which kind it is decides which daily number it counts for
+    is_easy = page.evaluate(f"() => !!({easy})()")
+    if run.get("_easy_full") and is_easy or run.get("_ext_full") and not is_easy and run.get("linkedin_external"):
+        db.x("UPDATE jobs SET badge=? WHERE id=?", ("easy" if is_easy else "none", job["id"]))
+        raise NotToday()
+
     # setting "tailor_cv": a CV for this job, made from the description on this page
     profile = tailor.profile_for(page, job, profile, run, skills, linkedin=True)
     profile = dict(profile, _cv_checked=True)   # decided here, on the job's own page: not again on the company site
@@ -511,7 +522,9 @@ def apply(page, job, profile, skills, run, status):
             NOT_OPEN["n"] = 0
             db.log("LinkedIn did not open its Easy Apply window for 3 jobs in a row - no more LinkedIn applications today, the jobs stay in the queue"
                    + (f". LinkedIn shows: \"{says[:200]}\"" if says else ""), "warn")
-            raise DailyLimit()
+            stop = DailyLimit()
+            stop.everything = True
+            raise stop
         raise NeedsYou("Easy Apply window did not open" + (f" - LinkedIn shows: \"{says[:200]}\"" if says else ""))
     NOT_OPEN["n"] = 0
 

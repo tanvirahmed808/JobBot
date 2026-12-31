@@ -13,7 +13,7 @@ from . import answers, ats, brain, config, db, discover, forms, linkedin, mailbo
 # target: where this run searches and applies. "all" = everything that is switched on,
 # "linkedin" = LinkedIn only, "portal:<name>" = that one job portal only.
 # Every user has an own bot with an own browser: all of this exists once per user (see db.PerUser).
-state = db.PerUser(lambda: {"running": False, "status": "stopped", "thread": None, "linkedin_limit_day": None, "user_id": None,
+state = db.PerUser(lambda: {"running": False, "status": "stopped", "thread": None, "linkedin_limit_day": None, "easy_limit_day": None, "user_id": None,
                             "target": "all", "login_wait": "", "debug_port": None, "beat": 0.0, "kicked": None, "gen": 0})
 _me = threading.local()   # the bot thread knows which start of the bot it belongs to
 
@@ -172,7 +172,7 @@ def start(user_id, target="all"):
         gen = mine["gen"] + 1
         ev.gen, ev.seen = gen, time.time()
         t = threading.Thread(target=_main, args=(user_id,), daemon=True)
-        mine.update(running=True, thread=t, status="starting", user_id=user_id, linkedin_limit_day=None,
+        mine.update(running=True, thread=t, status="starting", user_id=user_id, linkedin_limit_day=None, easy_limit_day=None,
                     target=target, login_wait="", beat=time.time(), kicked=None, gen=gen)
     _remember(user_id, target)
     t.start()
@@ -415,6 +415,15 @@ def _pick(rows, run):
         return rows[0]
 
 
+def day_left(run):
+    """(Easy Apply still possible today, company sites still possible today) - each has its own number per day."""
+    ext = db.applied_today("linkedin_external")
+    easy_ok = state["easy_limit_day"] != time.strftime("%Y-%m-%d") and db.applied_today("linkedin%") - ext < int(run.get("linkedin_daily_limit", 30))
+    if run.get("limit_external", True) is False:
+        return easy_ok, True
+    return easy_ok, ext + db.applied_today("portal%") + db.applied_today("manual%") < int(run.get("external_daily_limit", 40))
+
+
 def _next_job(run, target="all", search=None):
     today = time.strftime("%Y-%m-%d")
     # "jobs of the last N hours / days": a job the search found longer ago than that was posted longer ago than that.
@@ -425,11 +434,13 @@ def _next_job(run, target="all", search=None):
         since = (time.time() - discover.hours_of(search) * 3600,)
     # a run on one target only takes jobs of that target; choosing LinkedIn as the target switches it on for this run
     li_on = run.get("linkedin_enabled") if target == "all" else target == "linkedin"
-    li_ok = (li_on and state["linkedin_limit_day"] != today
-             and db.applied_today("linkedin%") < int(run.get("linkedin_daily_limit", 30)))
-    ext_ok = db.applied_today("portal%") + db.applied_today("manual%") < int(run.get("external_daily_limit", 40))
-    if li_ok:
-        r = db.q("SELECT * FROM jobs WHERE status='new' AND source LIKE 'linkedin%'" + fresh + " ORDER BY id LIMIT 300", since)
+    easy_ok, ext_ok = day_left(run)
+    if li_on and state["linkedin_limit_day"] != today and (easy_ok or ext_ok and run.get("linkedin_external")):
+        # LinkedIn's own daily limit is for Easy Apply only: a job on the company's own site goes on after it.
+        # (badge: what LinkedIn's list said about the job; not known = it is looked at once, see linkedin.NotToday)
+        kind = "" if easy_ok and ext_ok else " AND source<>'linkedin_external' AND IFNULL(badge,'')<>'none'" if easy_ok \
+            else " AND (source='linkedin_external' OR IFNULL(badge,'')<>'easy')"
+        r = db.q("SELECT * FROM jobs WHERE status='new' AND source LIKE 'linkedin%'" + kind + fresh + " ORDER BY id LIMIT 300", since)
         if r:
             return _pick(r, run)
     if ext_ok and target == "all":
@@ -462,6 +473,9 @@ def _apply_one(page, job, run):
         if twin:
             raise tailor.NotForYou(f"the same job at this company was applied to already (job #{twin}) - one application per job")
         mod = linkedin if job["source"].startswith("linkedin") else ats
+        if mod is linkedin:
+            easy_ok, ext_ok = day_left(run)
+            run = dict(run, _easy_full=not easy_ok, _ext_full=not ext_ok)
         result, note = mod.apply(page, job, profile, skills, run, status)
         db.set_job(job["id"], status=result, note=note)
         if result == "applied" and not db.q("SELECT site FROM jobs WHERE id=?", (job["id"],))[0]["site"]:
@@ -504,9 +518,16 @@ def _apply_one(page, job, run):
         db.log(f"NEEDS YOU: {label} - {e}", "warn")
         notify.event(run, f"Needs you: {label} - {e}")
         return "needs_you"
-    except linkedin.DailyLimit:
-        state["linkedin_limit_day"] = time.strftime("%Y-%m-%d")
-        db.log("LinkedIn Easy Apply daily limit reached - LinkedIn paused until tomorrow", "warn")
+    except linkedin.NotToday:
+        db.log(f"LATER: {label} - today's number for this kind of job is used up, it stays in the queue")
+        return "later"
+    except linkedin.DailyLimit as e:
+        if e.everything:
+            state["linkedin_limit_day"] = time.strftime("%Y-%m-%d")
+        else:
+            state["easy_limit_day"] = time.strftime("%Y-%m-%d")
+            db.x("UPDATE jobs SET badge='easy' WHERE id=?", (job["id"],))
+            db.log("LinkedIn's daily limit for Easy Apply is reached - no more Easy Apply today; jobs on the company's own site go on", "warn")
     except Exception as e:
         text = str(e)
         n = _tries.get(job["id"], 0) + 1
@@ -526,13 +547,13 @@ def _apply_one(page, job, run):
         db.log(traceback.format_exc()[-800:], "debug")
 
 
-def pause_after(result, status_now, run):
-    """Seconds before the next job. The long pause (settings) follows an application that was sent; where nothing went out only
-    a page was opened, so it is the pause between two searches."""
+def pause_after(result, status_now, source, run):
+    """Seconds before the next job. The long pause (settings) follows an Easy Apply that was sent; where nothing went out, or it
+    went to a company's own site (each time another one), it is the pause between two searches."""
     low = int(run.get("delay_min_sec", 25))
     if result == "review" or status_now == "skipped":
         return random.randint(5, 10)
-    if status_now in ("needs_you", "needs_answer", "failed", "new"):
+    if status_now in ("needs_you", "needs_answer", "failed", "new") or source == "linkedin_external":
         a = max(5, int(run.get("search_pause_min_sec", 8)))
         a = min(a, max(5, low))
         return random.randint(a, max(a, int(run.get("search_pause_max_sec", 20))))
@@ -864,8 +885,8 @@ def _session(p):
                 use_li = target == "linkedin"
                 use_portals = [dict(p_, enabled=True) for p_ in portals if "portal:" + (p_.get("name") or "") == target]
 
-            # right after Start: jobs that already wait are applied to first, the search comes when the queue is empty
-            first_apply = last_discover == 0 and bool(_next_job(run, target, search))
+            # jobs that already wait are applied to first, the search for new ones comes when none of them is left (for today)
+            first_apply = (last_discover == 0 or run.get("queue_first", True) is not False) and bool(_next_job(run, target, search))
             if first_apply and "first" not in logged_in:
                 logged_in.add("first")
                 db.log("jobs are already waiting in the queue: applying to them first, the search for new jobs comes after that")
@@ -943,7 +964,7 @@ def _session(p):
                 except Exception:
                     pass
             if not stop_event.is_set():
-                wait = pause_after(result, db.q("SELECT status FROM jobs WHERE id=?", (job["id"],))[0]["status"], run)
+                wait = pause_after(result, *db.q("SELECT status, source FROM jobs WHERE id=?", (job["id"],))[0].values(), run)
                 status(f"waiting {wait}s before the next application")
                 _sleep(wait)
     finally:

@@ -71,9 +71,9 @@ def stuck(reason, n=2):
         runner._tries.clear()
     return out[:2]
 RP = {"delay_min_sec": 25, "delay_max_sec": 70, "search_pause_min_sec": 8, "search_pause_max_sec": 20}
-span = lambda result, now: (min(x := [runner.pause_after(result, now, RP) for _ in range(400)]), max(x))
+span = lambda result, now, src="linkedin": (min(x := [runner.pause_after(result, now, src, RP) for _ in range(400)]), max(x))
 sent, not_sent = span(None, "applied"), span("needs_you", "needs_you")
-check("the long pause only after an application that was sent", sent[0] >= 25 and sent[1] > 20 and not_sent[0] >= 8 and not_sent[1] <= 20 and span("again", "new")[1] <= 20 and span(None, "dry_run")[0] >= 25, (sent, not_sent))
+check("the long pause only after an application that was sent", sent[0] >= 25 and sent[1] > 20 and not_sent[0] >= 8 and not_sent[1] <= 20 and span("again", "new")[1] <= 20 and span(None, "dry_run")[0] >= 25 and span(None, "applied", "linkedin_external")[1] <= 20, (sent, not_sent))
 AGAIN, STOP = ("again", "new"), ("needs_you", "needs_you")
 for why, want in [("stuck on an Easy Apply step; empty: City", [AGAIN, STOP]), ("could not set 'Country' - set it yourself", [AGAIN, STOP]), ("form was not accepted: This field is required", [AGAIN, STOP]),
                   ("Send was clicked but the site did not confirm, so it is probably NOT sent", [STOP, STOP]), ("form was not accepted: no confirmation page", [STOP, STOP]),
