@@ -4,7 +4,7 @@ import os
 import re
 import time
 
-from . import answers, config, db
+from . import answers, config, cvparse, db
 
 EXTRACT_JS = r"""
 (rootSel) => {
@@ -560,6 +560,98 @@ def answer_open(run, profile, skills):
     return n
 
 
+# ---- "Employment" and "Education" blocks: company, title and dates of a job you had, not of the one you apply for ----
+H_COMPANY = r"((name of )?(the )?|your |last |latest |most recent |previous )*(company|employer)( name)?|arbeitgeber|firma|unternehmen"
+H_TITLE = r"(your )?(job |position )?(title|position|role)|positionsbezeichnung|jobtitel"
+H_EDU = r"school( name)?|university|institution( name)?|college|degree( type)?|discipline|field of study|major|hochschule|abschluss|studiengang"
+H_DATE = r"(start|end|from|to)( date)?( ?\(?(month|year|mm/yyyy)\)?)?"
+H_NOW = r"(this is my )?(current|present)(ly)? (role|job|position|employer)|(i )?(am )?(currently|still) (work|employed)( here| in this role)?|i currently work (here|in this role)"
+H_MORE = r"location|city|country|(job |role )?(description|summary)|responsibilities|reason for leaving|employment type|gpa|grade"
+MONTH_NAMES = [("january", "januar"), ("february", "februar"), ("march", "märz"), ("april", "april"), ("may", "mai"), ("june", "juni"), ("july", "juli"),
+               ("august", "august"), ("september", "september"), ("october", "oktober"), ("november", "november"), ("december", "dezember")]
+
+
+def past_fields(fields, profile):
+    """{jb: what belongs there} for the fields of such blocks: ("text", value), ("month", n), ("year", n), ("date", (y, m)), ("check", bool),
+    ("skip",) = leave it, ("ask",) = the CV does not tell it. The first block gets the newest job of the CV sent with this form."""
+    name = lambda f: re.sub(r"\W*\b(required|erforderlich)\b\W*$", "", re.sub(r"\s+(select\b|please (select|choose)|choose\b).*$", "", re.sub(r"\s+", " ", f["label"]).strip().lower())).strip(" *:")
+    rows = sorted([f for f in fields if f["kind"] in ("text", "select", "checkbox", "textarea")], key=lambda f: f.get("pos", 0))
+    is_ = lambda f, rx: bool(re.fullmatch(rx, name(f)))
+    blocks, cur = [], None
+    for i, f in enumerate(rows):
+        near = rows[i + 1:i + 4]
+        if is_(f, H_COMPANY) and any(is_(n, H_TITLE) or is_(n, H_DATE) for n in near) or \
+                is_(f, H_TITLE) and not (cur and cur["kind"] == "job" and not any(is_(x, H_TITLE) for x in cur["f"])) and any(is_(n, H_COMPANY) for n in near[:1]) and any(is_(n, H_DATE) for n in rows[i + 1:i + 6]):
+            if not (cur and cur["kind"] == "job" and len(cur["f"]) == 1 and is_(cur["f"][0], H_TITLE)):
+                cur = {"kind": "job", "f": []}; blocks.append(cur)
+        elif is_(f, H_EDU):
+            if not (cur and cur["kind"] == "edu" and not any(is_(x, H_DATE) for x in cur["f"])):
+                cur = {"kind": "edu", "f": []}; blocks.append(cur)
+        elif not any(is_(f, rx) for rx in (H_TITLE, H_DATE, H_NOW, H_MORE)):
+            cur = None
+        if cur is not None:
+            cur["f"].append(f)
+    blocks = [b for b in blocks if any(is_(x, H_DATE) for x in b["f"])]
+    out = {}
+    if not blocks:
+        return out
+    try:
+        jobs, studies = cvparse.history(abs_path(profile.get("cv_path")))
+    except Exception as e:
+        db.log(f"jobs of the CV could not be read: {str(e)[:100]}", "debug")
+        jobs, studies = [], []
+    count = {"job": 0, "edu": 0}
+    for b in blocks:
+        mine, k = (jobs if b["kind"] == "job" else studies), count[b["kind"]]
+        count[b["kind"]] += 1
+        e = mine[k] if k < len(mine) else None
+        tick = any(is_(x, H_NOW) for x in b["f"])
+        for f in b["f"]:
+            n, v = name(f), None
+            if b["kind"] == "job" and is_(f, H_COMPANY):
+                v = ("text", e["company"]) if e else ("ask",)
+            elif b["kind"] == "job" and is_(f, H_TITLE):
+                v = ("text", e["title"]) if e else ("ask",)
+            elif is_(f, H_NOW):
+                v = ("check", e["end"] is None) if e else None
+            elif is_(f, H_DATE):
+                if not e:
+                    v = ("ask",)
+                else:
+                    first = bool(re.match(r"start|from", n))
+                    ym = e["start"] if first else e["end"]
+                    if ym is None and tick:
+                        v = ("skip",)        # "current role" is ticked instead
+                    else:
+                        ym = ym or (time.localtime().tm_year, time.localtime().tm_mon)      # no such box: until today
+                        v = ("month", ym[1]) if "month" in n else ("year", ym[0]) if "year" in n and "/" not in n else ("date", ym)
+            if v:
+                out[f["jb"]] = v
+    return out
+
+
+def _past(f, v, labels):
+    """The decision (as answers.decide gives it) for a field of past_fields(); None = ask."""
+    if v[0] == "ask":
+        return None
+    if v[0] == "check":
+        return {"action": "check" if v[1] else "uncheck"}
+    if v[0] == "text":
+        words = [v[1]]
+    elif v[0] == "month":
+        words = [*MONTH_NAMES[v[1] - 1], MONTH_NAMES[v[1] - 1][0][:3], f"{v[1]:02d}", str(v[1])]
+    elif v[0] == "year":
+        words = [str(v[1])]
+    else:
+        y, m = v[1]
+        words = [f"{y}-{m:02d}-01" if f.get("input_type") == "date" else f"{y}-{m:02d}" if f.get("input_type") == "month" else f"{m:02d}/{y}"]
+    if f["kind"] in ("select", "radio"):
+        low = [l.strip().lower() for l in labels]
+        i = next((low.index(w.lower()) for w in words if low.count(w.lower()) == 1), None)
+        return None if i is None else {"action": "choose_index", "index": i}
+    return {"action": "text", "value": words[-2] if v[0] == "month" else words[0]}
+
+
 def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefilled=True, state=None):
     """Fill every field we can. Raises NeedAnswers if a required field is unknown.
     `state` remembers what was already uploaded for this job. Returns list of notes."""
@@ -632,6 +724,7 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
     company = next((r["company"] for r in db.q("SELECT company FROM jobs WHERE id=?", (job_id,))), "") or ""
     follow = lambda f: bool(f["kind"] in ("text", "textarea", "select") and answers.FOLLOW_UP.search(answers.question(f["label"])))
     fields.sort(key=follow)
+    past = {} if linkedin else past_fields(fields, profile)     # LinkedIn fills its own list of jobs from your account
     given = {}   # {place on the page: the answer the bot gave there}
     if state.get("insist"):
         # LinkedIn did not go on: a box it needs is not marked as required. Now every empty one counts as required.
@@ -639,6 +732,8 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
     for f in fields:
         kind = f["kind"]
         if kind == "file":
+            continue
+        if past.get(f["jb"]) == ("skip",):
             continue
         unread = False
         if follow(f) and run_set.get("auto_answer") and not f.get("value"):
@@ -678,8 +773,8 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
                     f.update(kind="select", options=opts, combo_select=True)
                 elif f.get("shown") and f.get("required"):
                     unread = True   # a dropdown that shows a value, but its list cannot be read
-        d = answers.decide(f, profile, skills, linkedin)
         labels = answers.option_labels(f)
+        d = _past(f, past[f["jb"]], labels) if f["jb"] in past else answers.decide(f, profile, skills, linkedin)
         listed = kind in ("select", "radio", "checkgroup")
         # Outside LinkedIn an option that is already chosen is the page's own default (the first entry of a
         # list, a pre-ticked circle) - not something you chose. For a required question it does not count.
@@ -717,6 +812,8 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
                 if NOT_A_QUESTION.search(f["label"]):
                     # the box sits next to an error message of the page: that is no question to put to you
                     raise NeedsYou(f"the page shows an error of its own next to a required field (\"{f['label'][:100]}\") - look at the open tab")
+                if f["jb"] in past:
+                    raise NeedsYou(f"the form asks for a job or school of yours that the CV does not tell clearly (\"{f['label'][:60]}\") - fill it in the open tab")
                 own = self_answer(f["label"], kind, labels, run_set, profile, skills, company)
                 if own is not None:
                     # setting "Answer new questions by itself": your default is kept with your answers (Questions tab:

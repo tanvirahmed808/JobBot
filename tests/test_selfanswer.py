@@ -94,11 +94,28 @@ check("a clearance you never told: no; one you told: yes", (say("Do you hold Act
 check("the province of your city, no made-up one", (say("State Select a state", "text"), say("Administrative Area", "text"), say("State", "text", p=dict(P, city="Smalltown")), say("County", "text")), ("Punjab", "Punjab", None, None))
 check("portfolio: your GitHub when there is no website", (say("Please provide a link to your portfolio.*", "textarea", p=dict(P, github="https://github.com/x")), say("Portfolio password or link", "text", p=dict(P, github="https://github.com/x"))), ("https://github.com/x", None))
 check("how you used AI, after a yes: from the CV", say("If yes, how have you used AI in your role before?", "textarea"), lambda v: v and "AI-assisted" in v)
+USD = ["$75,000-$89,000", "$90,000-$99,000"]
+SAL = "What is your minimum salary expectation*"
+check("salary in another currency: yours converted, their lowest range when all are higher", (say(SAL, opts=USD), say("Expected annual salary in USD?", "text"), say("Expected monthly salary (GBP)", "text")), (USD[0], "72600", "4730"))
+check("... what you said in that currency comes first", (say("What is your expected salary in AED?", "text", told=[("Salary expectations in AED?", "150000")]), say("Is the salary range $50,000-$60,000 what you expect?"), say(SAL, opts=["$10,000-$20,000", "$21,000-$30,000"])), ("150000", None, None))
+check("current salary: only what you told", (say("Current Salary?* Required", "text"), say("What is your current salary?", "text", told=[("Current Salary?", "1500$")]), say("Current annual salary in EUR", "text", told=[("Current Salary?", "1500$")])), (None, "1500$", None))
+HE = [("Preferred Pronouns", "He/Him/His"), ("What are your Pronouns?", "Mr")]
+check("pronouns: only what you told", (say("Pronouns", "select", ["She/Her", "He/Him", "He/They"], told=HE), say("What are your pronouns?", "text", told=HE), say("What are your pronouns?", "text")), ("He/Him", "He/Him/His", None))
+WELL = [("Do you have a disability?", "No")]
+ADJ, ESS = "Are there any reasonable adjustments that you may need during recruitment?", "Are you able to perform the essential functions of the job with or without accommodation?"
+check("no disability: able to do the work, no help needed; nothing told: asked", (say(ADJ, told=WELL), say(ESS, told=WELL), say(ADJ), say(ESS)), ("No", "Yes", None, None))
+SP = [("Do you require a visa sponsorship to work in the Netherlands?", "yes"), ("Do you need a work permit to work in the location?", "Yes")]
+check("sponsorship: your earlier answers, not turned round", (say("Do you require Right to Work sponsorship now, or in future?", told=SP), say("Are you exempt from needing visa sponsorship?", told=SP)), ("Yes", None))
+check("right to work for good in another country: no", say("Please confirm if you have the right to work in the UK on a permanent basis* Unfortunately we are unable to provide sponsorship"), "No")
+CB = "By checking this box, I consent to Acme collecting, storing, and processing my responses and data."
+OKD = [("I consent to Beta storing my application data", "Yes")]
+check("data for the application: agreed once, agreed again; no marketing", (say(CB, "checkbox"), say(CB, "checkbox", told=OKD), say(CB + " Also for marketing.", "checkbox", told=OKD)), (None, "yes", None))
 check("a conviction is never made up: asked until you told it once", (say("Have you ever been convicted of a felony?"), say("Have you ever been convicted of a felony?", told=[("Do you have a criminal record?", "No")])), (None, "No"))
 check("two different answers of yours: asked", say("Have you ever been convicted of a felony?", told=[("Do you have a criminal record?", "No"), ("Were you ever convicted of an offense?", "Yes")]), None)
 check("advertising by text message is declined", say("Do you agree to receive text messages about your application?"), "No")
 check("phone type and code", (say("Phone Device Type", "select", ["Mobile", "Landline"]), say("Country Phone Code", "select", ["Germany (+49)", "Pakistan (+92)"])), ("Mobile", "Pakistan (+92)"))
-check("salary in another currency and a start date are asked", (say("What is your expected monthly salary (AED)?", "text"), say("Can you start on 4 January 2027?")), (None, None))
+check("a start date is asked, a salary in another currency is converted", (say("What is your expected monthly salary (AED)?", "text"), say("Can you start on 4 January 2027?")), ("22600", None))
+check("a yearly salary told in that currency gives the monthly one", say("What is your expected monthly salary (AED)?", "text", told=[("Salary expectations in AED?", "150000")]), "12500")
 check("boxes that are no question", (say("Search", "text"), say("Password", "text")), (None, None))
 check("switched off: nothing is answered; unclear switched off: unclear is asked", (say("Have you worked with Snowflake?", run=dict(RUN, auto_answer=False)), say("Do you have experience in the healthcare industry?", run=dict(RUN, auto_unclear=False))), (None, None))
 check("the setting is off for a new user", config.DEFAULT_RUN["auto_answer"], False)

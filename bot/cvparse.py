@@ -256,6 +256,59 @@ def _experience(text, extra):
     return len(total), {s: len(m) for s, m in months.items()}, exact
 
 
+TITLE_WORD = re.compile(r"developer|engineer|entwickler|ingenieur|architect|architekt|manager|consultant|berater|analyst|designer|administrator|"
+                        r"\blead\b|leiter|scientist|specialist|spezialist|intern\b|praktikant|werkstudent|assistant|officer|director|programmer|tester|coordinator|head of", re.I)
+
+
+def history(path):
+    """The jobs and studies as the CV tells them, newest first: ([{company, title, start, end}], [{start, end}]). start and end are
+    (year, month), end None = until today. A job whose company or title is not clear is left out - and nothing is
+    returned at all when the newest one is not clear: a form asks for that one."""
+    if path.lower().endswith(".pdf"):
+        from pypdf import PdfReader      # keeps "date  title / company" together where other readers tear them apart
+        text = "\n".join(p.extract_text() or "" for p in PdfReader(path).pages)
+    else:
+        text = extract_text(path)
+    lines = [re.sub(r"\s+", " ", l).strip() for l in text.split("\n")]
+    lines = [l for l in lines if l]
+    sec, jobs, studies = _sections(lines), [], []
+    ym = lambda n: (n // 12, n % 12 + 1)
+    for i, l in enumerate(lines):
+        m = RANGE_RX.match(l)
+        if not m or not re.search(r"\d{1,2}\s?[./]\s?\d{4}|[a-zä]{3}", m.group(1) or m.group(3) or "", re.I):
+            continue        # a bare year does not tell the month
+        a, now = _ym(m.group(1) or m.group(3)), not m.group(2) or bool(re.fullmatch(_NOW, m.group(2).lower()))
+        b = None if now else _ym(m.group(2), end=True)
+        if a is None or (b is None) != now or (b is not None and b < a):
+            continue
+        when = {"start": ym(a), "end": None if now else ym(b)}
+        rest, after = l[m.end():].strip(" |,-–"), lines[i + 1:i + 6]
+        if sec[i] == "edu" or re.search(r"\b(bachelor|master|b\.?sc|m\.?sc|bs|universit\w*|diploma|abitur)\b", rest, re.I):
+            studies.append(when)
+            continue
+        if sec[i] in ("lang", "other", "skills"):
+            continue
+        company = title = None
+        if rest and TITLE_WORD.search(rest) and "," not in rest and after:
+            title, company = rest, after[0].split(",")[0].strip()       # "07/2026 - today  Developer" / "Company, City"
+        else:
+            for n in ([rest] if rest else []) + after:
+                if n is not rest and (RANGE_RX.match(n) or re.match(r"[•●▪]", n)):
+                    break
+                t = re.match(r"([^,]{2,70}),\s*([^,(]{3,70})", n)       # "Company, Developer (.NET)"
+                if t and TITLE_WORD.search(t.group(2)) and not TITLE_WORD.search(t.group(1)):
+                    company, title = re.sub(r"\s*\([^)]*projects?\)", "", t.group(1), flags=re.I).strip(), t.group(2).strip()
+                    break
+        if company and title and len(company) < 70 and len(title) < 90 and not re.search(r"@|https?:|:", company + title):
+            jobs.append(dict(when, company=company, title=title))
+        else:
+            jobs.append(dict(when, company=None, title=None))
+    jobs.sort(key=lambda j: (j["end"] or (9999, 1), j["start"]), reverse=True)
+    if not jobs or not jobs[0]["company"]:
+        jobs = []
+    return [j for j in jobs if j["company"]], sorted(studies, key=lambda s: s["start"], reverse=True)
+
+
 def _years(months):
     if months >= 12:
         return months // 12          # round DOWN: never overstate

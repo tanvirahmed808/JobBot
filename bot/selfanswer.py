@@ -26,6 +26,8 @@ SAME = [(re.compile(rx, re.I), re.compile(no, re.I)) for rx, no in [
     (r"essential (job )?(functions|duties)", r"$^"),
     (r"\b(retain|store|keep|aufbewahr\w*|speicher\w*)\b.{0,50}\b(data|cv|resume|details|application|daten)\b", r"$^"),
     (r"know any(one|body)\b.{0,60}\b(works?|employed|working)\b", r"$^"),
+    (r"\b(need|require|benötig\w*)\b.{0,80}(sponsor|\bvisa\b|visum|work permit)|sponsorship (required|needed)", r"without|authori[sz]ed|eligible|\bhave (a|the|any|valid)\b|\bhold\b|exempt|\bno\b|\bnot\b|unable"),
+    (r"community background|roman catholic", r"$^"),
     (r"future (open )?(roles?|positions?|openings?)", r"sponsor"),
     (r"driver'?s? licen[cs]e|führerschein", r"$^"),
 ]]
@@ -91,6 +93,8 @@ def years_with(label, skills, cv_text):
     dom = _domain(ql)
     if not m and dom and not names:
         m = months(cv_text, dom[1])
+    if not m and names and terms:
+        return 1.0      # it is in the CV, but for how long cannot be told: the smallest number that is true
     return float(cvparse._years(m)) if m else None
 
 
@@ -125,6 +129,49 @@ def _earlier(ql, opts, asked):
     return None
 
 
+# roughly, for a salary asked in another currency than the one in the profile: units for one euro
+PER_EURO = {"eur": 1, "usd": 1.1, "gbp": .86, "chf": .95, "pkr": 310, "inr": 95, "aed": 4.1, "pln": 4.3, "sek": 11.2, "cad": 1.55, "aud": 1.7, "sar": 4.2}
+NOW = r"current|aktuell|derzeit|present|\blast\b|previous|letzte|bisherig|momentan"
+
+
+def _period(ql):
+    return "hour" if re.search(r"hour|stunde", ql) else "day" if re.search(r"daily|\bday\b|per diem|tagessatz", ql) else "week" if re.search(r"\bweek|\bwoche", ql) else "month" if re.search(r"month|monat", ql) else "year"
+
+
+def _currency(text):
+    got = [c for c, rx in A.CURRENCIES.items() if re.search(rx, text.lower())]
+    got = [c for c in got if c != "usd"] or got      # "CAD $"
+    return got[0] if len(got) == 1 else None
+
+
+def salary(ql, kind, opts, p, asked):
+    """The salary you ask for in the currency of the question: what you said in that currency before, else yours converted."""
+    if not re.search(r"salary|gehalt|compensation|vergütung|\bpay\b", ql) or re.search(NOW + r"|\b(is|are|comfortable|accept|agree)\b.{0,60}\b(range|budget)\b", ql) or (opts and _yes_no(opts)[0]):
+        return None
+    if kind not in ("text", "select", "radio") or not re.search(r"expect|minimum|desired|require|target|wunsch|vorstellung|erwart|want", ql):
+        return None
+    own, cur, per = (p.get("salary_currency") or "EUR").strip().lower(), _currency(ql + " " + " ".join(opts)), _period(ql)
+    digits = re.sub(r"\D", "", str(p.get("salary") or ""))
+    if not cur or cur == own and per == "year" and not opts or not digits or own not in PER_EURO:
+        return None
+    said, parts = {}, {"year": 1, "month": 12, "week": 52, "day": 220, "hour": 1760}
+    for t, a in asked:
+        tl = A.question(t)
+        if re.search(r"salary|gehalt|compensation", tl) and not re.search(NOW, tl) and _currency(tl + " " + a) == cur:
+            said.setdefault(_period(tl), []).extend(int(re.sub(r"\D", "", x)) for x in re.findall(r"\d[\d.,]*\d", a)[:1])
+    said = {k: v for k, v in said.items() if v}
+    yearly = min(min(v) * parts[k] for k, v in said.items()) if said else int(digits) / PER_EURO[own] * PER_EURO[cur]
+    n = min(said[per]) if per in said else yearly / parts[per]
+    n = int(round(n, -2)) if n >= 5000 else int(round(n))
+    if kind == "text":
+        return str(n)
+    i = A.range_option(opts, n)
+    if i is None:       # less than all they offer: their lowest range
+        low = [(int(re.sub(r"\D", "", x[0])), o) for o in opts for x in [re.findall(r"\d[\d.,]*\d", o)] if x]
+        return min(low)[1] if len(low) == len(opts) > 1 and n < min(low)[0] else None
+    return opts[i]
+
+
 def facts(label, kind, opts, p, skills, cv_text, asked, company=""):
     """What is true about you, or None."""
     ql, listed = A.question(label), kind in ("select", "radio")
@@ -135,6 +182,37 @@ def facts(label, kind, opts, p, skills, cv_text, asked, company=""):
 
     # a question with the employer's whole statement behind it ("Race* We are an equal-opportunity employer ... veteran ...")
     head = re.split(r"\bwe are an equal|\bequal[- ]opportunity|\ball applicants\b", ql)[0].strip() or ql
+    money = salary(ql, kind, opts, p, asked)
+    if money is not None:
+        return money
+    if kind == "text" and re.fullmatch(r"(what (is|are) )?(your )?(current|present) (annual |yearly |monthly |gross )*(salary|compensation|ctc)", ql.strip(" ?:*.")):
+        said = {a for t, a in asked if re.fullmatch(re.escape(ql.strip(" ?:*.").split()[-2]) + r" \w+", " ".join(A.question(t).strip(" ?:*.").split()[-2:])) and _period(A.question(t)) == _period(ql)}
+        return said.pop() if len(said) == 1 else None
+    if re.search(r"pronoun", ql):
+        said = [m.group(1).lower() for t, a in asked if "pronoun" in t.lower() for m in [re.match(r"\W*(he|she|they)\s*/", a, re.I)] if m]
+        if len(set(said)) == 1:
+            hit = [o for o in opts if re.match(r"\W*" + said[0] + r"\b(?!.*\bthey\b)" if said[0] != "they" else r"\W*they\b", o, re.I)]
+            if not listed:
+                return {"he": "He/Him/His", "she": "She/Her/Hers", "they": "They/Them/Theirs"}[said[0]] if kind == "text" else None
+            if len(hit) == 1:
+                return hit[0]
+    # no disability: you can do the work, and need no help with the application
+    if re.search(r"essential (job )?(functions|duties)|(need|require|benötig).{0,50}(adjustment|accommodation)|(adjustment|accommodation)s?\b.{0,50}\b(need|require)", ql) and not re.search(r"\b(you|i) (do )?not\b.{0,20}(need|require|able)|\bnot (need|require|able)|unable", ql):
+        rx = r"adjustment|accommodation" if not re.search(r"essential", ql) else r"essential"
+        said = {bool(re.match(r"\W*(yes|ja)\b", a, re.I)) for t, a in asked if re.search(rx, t, re.I) and ("essential" in t.lower()) == ("essential" in ql) and re.match(r"\W*(yes|ja|no|nein)\b", a, re.I)}
+        well = {bool(re.match(r"\W*(no|nein)\b", a, re.I)) for t, a in asked if re.search(r"do you have (a |any )?(\w+ )?disabilit|are you disabled", t, re.I)}
+        v = said.pop() if len(said) == 1 else ("essential" in ql) if not said and well == {True} else None
+        if v is not None:
+            return pick(v) or (_written(ql, v) if kind in ("text", "textarea") else None)
+    # what kind of visa you have: none
+    if p.get("work_permit") is False and not p.get("eu_citizen") and kind in ("text", "textarea") and re.search(r"(what|which|specify).{0,30}(type|kind) of (visa|work permit)", ql) and not re.search(r"\b(need|require)", ql):
+        return "I do not have a visa or work permit yet"
+    # reading your data is part of applying; you agreed to it before
+    if kind == "checkbox" and re.search(r"\b(consent|agree|einwillig\w*|stimme)\b", ql) and re.search(r"\b(stor|process|collect|retain|speicher|verarbeit)", ql) and re.search(r"\bdata\b|responses|daten", ql) \
+            and not re.search(r"marketing|newsletter|third part|waiv|arbitrat|sell|text message|sms", ql):
+        said = {A.norm(a) for t, a in asked if re.search(r"consent|agree|einwillig|stimme", t, re.I) and re.search(r"\b(stor|process|collect|retain|speicher|verarbeit)", t, re.I) and re.search(r"\bdata\b|daten", t, re.I)}
+        if said and all(re.match(r"(yes|ja|i agree|i consent|i accept)", s) for s in said):
+            return "yes"
     if listed:
         if len(opts) == 1 and re.fullmatch(r"\W*(terms( (and|&|of) \w+)?|agb|privacy( policy)?|datenschutz\w*)\W*", ql) and re.match(r"\W*(yes|ja|i agree|i accept)\W*$", opts[0], re.I):
             return opts[0]      # the one way to go on
@@ -172,6 +250,8 @@ def facts(label, kind, opts, p, skills, cv_text, asked, company=""):
                     or re.search(r"\b(have|hold|haben|besitz\w*)\b.{0,40}(residence permit|aufenthaltstitel|aufenthaltserlaubnis|green card)", ql) \
                     or (re.search(r"citizen|green card|permanent resident|h-?1b", ql) and re.search(US + "|h-?1b|green card", ql) and not re.search(r"\bor\b.{0,40}(authori|visa|eligible)", ql)):
                 return pick(False)
+    if known and not p.get("eu_citizen") and pick(False) and re.search(r"\bright to work in\b.{0,40}\bpermanent", ql) and not any(re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", ql) for n in home):
+        return pick(False)
     if known and listed and len(opts) == 2 and not p.get("eu_citizen") and re.search(r"work eligibility|eligible to (apply|work|live)", ql):
         other = any(re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", ql) for r in A.COUNTRIES if not home & set(r) for n in r)
         nay = [o for o in opts if re.search(r"\b(not|no)\b.{0,20}\beligible", o, re.I)]

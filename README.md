@@ -228,7 +228,8 @@ A question nobody answered yet normally stops the job until you answer it. Switc
 - **"If yes, which ones?"** after a question answered with No: N/A.
 - **"Why this job?" / "about yourself"**: a few sentences from your profile, or your own text (`auto_text`).
 
-Never made up: a permit, a certificate, sales results, a conviction, a salary in another currency, a start date. Those come
+Never made up: a permit, a certificate, sales results, a conviction, a start date. A salary in another currency is
+what you said in that currency before, else yours converted roughly. Those come
 from the profile or are asked once. Every answer given this way is in the Improvements list and on the Questions tab, where you
 can change it. With the setting off, the Questions tab has these answers filled in already: check them and press Save.
 
