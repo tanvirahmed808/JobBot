@@ -394,10 +394,18 @@ def discover(page, search, status, stop, easy_only=True):
             said.add(key)
             db.log(text, level)
 
+    # "_queue": a discover.Queue of the runner - stop when enough jobs wait, and go on there the next time
+    queue, n = search.get("_queue"), -1
     for country in search.get("countries", []):
         for kw in search.get("keywords", []):
+            n += 1
             if stop.is_set():
                 return added
+            if queue:
+                if n < queue.at("linkedin"):
+                    continue
+                if queue.full("linkedin", n):
+                    return added
             status(f"LinkedIn search: {kw} / {country}")
             new_worked = False
             for kind, url in search_pages(kw, country, search, easy_only, new_first):
@@ -481,6 +489,11 @@ def discover(page, search, status, stop, easy_only=True):
                     # (the old address has LinkedIn's own filter for it)
                     if kind == "new" and links.remote_for(search, country) and not re.search(REMOTE_RX, (c.get("text") or "") + " " + c["title"], re.I):
                         continue
+                    if queue:
+                        if queue.no_easy and re.search(r"Easy Apply|Einfach bewerben", c.get("text") or ""):
+                            continue    # today's Easy Apply is used up: it would only lie in the queue
+                        if queue.full("linkedin", n):
+                            return added
                     jid = db.add_job(f"https://www.linkedin.com/jobs/view/{c['id']}/", source, c["title"], c["company"], country)
                     if jid:
                         added += 1

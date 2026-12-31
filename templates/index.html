@@ -342,6 +342,7 @@ const ALL_TABS = [["home","Dashboard"],["questions","Questions"],["jobs","Jobs"]
 const RUN_LABELS = { dry_run:"Dry run: fill forms but do NOT submit", linkedin_enabled:"Use LinkedIn (Easy Apply)", linkedin_external:"LinkedIn jobs without Easy Apply: apply on the company's own site", linkedin_daily_limit:"LinkedIn Easy Apply per day (LinkedIn itself stops at about 30)",
   linkedin_guard:"Watch for LinkedIn warnings: too many pages = 20 minutes rest, then slowly; a warning, a security check or a second time = LinkedIn is left alone until tomorrow. The queue is kept",
   queue_first:"First the queue, then the search: new jobs are searched only when every waiting job was worked on",
+  queue_max:"Jobs in the queue at most: the search stops at this number, applies to them, then searches on where it stopped (0 = no limit)",
   limit_external:"Daily limit on company sites and other portals: ticked = stop at the number below, not ticked = no limit (Easy Apply always keeps its own number)",
   external_daily_limit:"Applications per day on company sites and other portals (also jobs found on LinkedIn)", delay_min_sec:"Pause between applications: min seconds", delay_max_sec:"Pause between applications: max seconds",
   captcha_wait_minutes:"Minutes to wait for you to solve a captcha", stuck_keep_tab:"When the bot is stuck on a job: leave that page open in a tab for you and go on with the next job",
@@ -499,7 +500,7 @@ async function loadSettings() {
   $("s_days").value = S.search.posted_within_days; $("s_exclude").value = S.search.exclude_title; $("s_include").value = S.search.include_title; $("s_remote").checked = !!S.search.remote_only; remoteBoxes(S.search.remote_countries || []);
   $("s_countries").oninput = () => remoteBoxes(remoteChosen()); $("s_remote").onchange = () => remoteBoxes(remoteChosen());
   // the settings in groups, so each one is found where you look for it; a setting no group names goes under "Other"
-  const GROUPS = [["Applying", ["make_accounts","dry_run","linkedin_enabled","linkedin_external","linkedin_guard","queue_first","linkedin_daily_limit","limit_external","external_daily_limit","delay_min_sec","delay_max_sec","work_hours","skip_optional","reuse_similar_answers","translate_questions"]],
+  const GROUPS = [["Applying", ["make_accounts","dry_run","linkedin_enabled","linkedin_external","linkedin_guard","queue_first","queue_max","linkedin_daily_limit","limit_external","external_daily_limit","delay_min_sec","delay_max_sec","work_hours","skip_optional","reuse_similar_answers","translate_questions"]],
     ["Answer new questions by itself (from your Skills, CV and earlier answers - never guessed for permits, visa, citizenship, salary, consents)", ["auto_answer","auto_experience","auto_unclear","auto_years","auto_text"]],
     ["Which jobs to apply to", ["one_per_company","min_match_percent","review_below_percent","skip_no_sponsorship","min_salary_year","skip_old_jobs","blocked_companies","skip_if_text"]],
     ["CV and cover letter", ["tailor_cv","tailor_cover","cover_template"]],

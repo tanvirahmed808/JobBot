@@ -424,7 +424,8 @@ def day_left(run):
     return easy_ok, ext + db.applied_today("portal%") + db.applied_today("manual%") < int(run.get("external_daily_limit", 40))
 
 
-def _next_job(run, target="all", search=None):
+def _next_job(run, target="all", search=None, count=False):
+    """The job to work on now, or None. count=True: how many could be worked on today."""
     today = time.strftime("%Y-%m-%d")
     # "jobs of the last N hours / days": a job the search found longer ago than that was posted longer ago than that.
     # It waits (it is not thrown away) - except links you added yourself and jobs the bot already worked on.
@@ -439,23 +440,37 @@ def _next_job(run, target="all", search=None):
     # a run on one target only takes jobs of that target; choosing LinkedIn as the target switches it on for this run
     li_on = run.get("linkedin_enabled") if target == "all" else target == "linkedin"
     easy_ok, ext_ok = day_left(run)
+    total = 0
     if li_on and state["linkedin_limit_day"] != today and not rests(run) and (easy_ok or ext_ok and run.get("linkedin_external")):
         # LinkedIn's own daily limit is for Easy Apply only: a job on the company's own site goes on after it.
         # (badge: what LinkedIn's list said about the job; not known = it is looked at once, see linkedin.NotToday)
         kind = "" if easy_ok and ext_ok else " AND source<>'linkedin_external' AND IFNULL(badge,'')<>'none'" if easy_ok \
             else " AND (source='linkedin_external' OR IFNULL(badge,'')<>'easy')"
-        r = db.q("SELECT * FROM jobs WHERE status='new' AND source LIKE 'linkedin%'" + kind + fresh + " ORDER BY id LIMIT 300", since)
+        if count:
+            total += db.q("SELECT COUNT(*) n FROM jobs WHERE status='new' AND source LIKE 'linkedin%'" + kind + fresh, since)[0]["n"]
+        r = None if count else db.q("SELECT * FROM jobs WHERE status='new' AND source LIKE 'linkedin%'" + kind + fresh + " ORDER BY id LIMIT 300", since)
         if r:
             return _pick(r, run)
     if ext_ok and target == "all":
-        r = db.q("SELECT * FROM jobs WHERE status='new' AND source NOT LIKE 'linkedin%'" + fresh + " ORDER BY id LIMIT 300", since)
+        if count:
+            total += db.q("SELECT COUNT(*) n FROM jobs WHERE status='new' AND source NOT LIKE 'linkedin%'" + fresh, since)[0]["n"]
+        r = None if count else db.q("SELECT * FROM jobs WHERE status='new' AND source NOT LIKE 'linkedin%'" + fresh + " ORDER BY id LIMIT 300", since)
         if r:
             return _pick(r, run)
     if ext_ok and target.startswith("portal:"):
-        r = db.q("SELECT * FROM jobs WHERE status='new' AND source=?" + fresh + " ORDER BY id LIMIT 300", (target,) + since)
+        if count:
+            total += db.q("SELECT COUNT(*) n FROM jobs WHERE status='new' AND source=?" + fresh, (target,) + since)[0]["n"]
+        r = None if count else db.q("SELECT * FROM jobs WHERE status='new' AND source=?" + fresh + " ORDER BY id LIMIT 300", (target,) + since)
         if r:
             return _pick(r, run)
-    return None
+    return total if count else None
+
+
+def queue_max(run):
+    try:
+        return max(0, int(run.get("queue_max", 50)))
+    except (TypeError, ValueError):
+        return 50
 
 
 def _apply_one(page, job, run):
@@ -910,7 +925,7 @@ def _session(p):
             pass
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         _open_dashboard(ctx, run)
-        last_discover, li_ready, parked, logged_in, places = 0, False, [], set(), None
+        last_discover, li_ready, parked, logged_in, places, left = 0, False, [], set(), None, {}
         if state["target"] != "all":
             db.log(f"this run works on one target only: {state['target'].replace('portal:', '')}")
         while not stop_event.is_set():
@@ -923,7 +938,7 @@ def _session(p):
                 if places is not None or only:
                     db.log("countries: " + (", ".join(only) + " only - jobs of other countries stay in the queue" if only else "all"))
                 if places is not None:
-                    last_discover = 0
+                    last_discover, left = 0, {}
                 places = only
             learn_from_tabs(run)   # before tabs are closed: what you did in them
             if run.get("own_model", True):
@@ -956,8 +971,10 @@ def _session(p):
                 db.log("jobs are already waiting in the queue: applying to them first, the search for new jobs comes after that")
             if not first_apply and time.time() - last_discover > int(run.get("discover_every_minutes", 120)) * 60:
                 found = 0
+                queue = discover.Queue(lambda: _next_job(run, target, search, count=True), queue_max(run), left, no_easy=not day_left(run)[0])
+                search = dict(search, _queue=queue)
                 try:
-                    if use_li:
+                    if use_li and left.get("linkedin") != "done":
                         li_ready = linkedin.ensure_login(page, status, stop_event)
                         if li_ready:
                             linkedin.SEARCH_PAUSE = SLOW_PAUSE if slowly(run) else search_pause(run)
@@ -966,12 +983,15 @@ def _session(p):
                                                        easy_only=not run.get("linkedin_external"))
                         else:
                             db.log("LinkedIn: not logged in - skipping LinkedIn this round", "warn")
-                    if target != "all":
+                    if use_li and not queue.stopped and not stop_event.is_set():
+                        left["linkedin"] = "done"    # the whole LinkedIn round is through; what is left are the portals
+                    if target != "all" and not queue.stopped:
                         for p_ in use_portals:  # the portal you picked: log in there first, once per run
                             if p_.get("login_url") and p_["login_url"] not in logged_in and not stop_event.is_set():
                                 _wait_login(page, p_)
                                 logged_in.add(p_["login_url"])
-                    found += discover.run(page, use_portals, search, status, stop_event)
+                    if not queue.stopped:
+                        found += discover.run(page, use_portals, search, status, stop_event)
                 except linkedin.Warned as e:
                     warned(e, run)
                 except Exception as e:
@@ -980,7 +1000,12 @@ def _session(p):
                     db.log(f"discovery error: {plain_error(e)[:200]}", "error")
                     if re.search(NET_RX, str(e)):
                         _wait_online()
-                last_discover = time.time()
+                if queue.stopped:
+                    last_discover = 0      # enough for now: when these are done, the search goes on where it stopped
+                    db.log(f"{queue_max(run)} jobs wait now (setting \"Jobs in the queue at most\"): applying to them first, then the search goes on where it stopped")
+                else:
+                    last_discover = time.time()
+                    left.clear()
                 # a portal was renamed while it was being searched: the jobs found under its old name follow it
                 for old, new in config.renamed_portals(portals, config.get("portals")).items():
                     db.x("UPDATE jobs SET source=? WHERE source=?", ("portal:" + new, "portal:" + old))

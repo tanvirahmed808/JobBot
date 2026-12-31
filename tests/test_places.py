@@ -68,7 +68,48 @@ finally:
     runner.stop_event.clear()
 check("the search takes the chosen countries; a new choice is searched at once", searched == [["USA"], ["Oman", "Qatar"], ["Germany", "USA", "UAE"]], searched)
 
+# ---- no more jobs in the queue than you want: search a few, apply, search on where it stopped ----
+db.x("DELETE FROM jobs"); pick(); db.set_setting("run", dict(RUN, queue_max=3)); looked, applied, most, num = [], [], [0], [100]
+db.set_setting("search", dict(config.get("search"), countries=["Germany", "USA"], keywords=["C#", "Java"], run_countries=[]))
+class Page2(Tab):
+    url = "https://www.linkedin.com/jobs/search-results/?f_TPR=r1"
+    mouse = type("M", (), {"move": lambda *a: None, "wheel": lambda *a: None})()
+    def goto(self, url, **k): looked.append(url)
+    def wait_for_timeout(self, ms): pass
+    def evaluate(self, js, *a):
+        if js == runner.linkedin.CARDS_JS:     # every search lists two jobs of its own
+            k = 1000 + 10 * sorted(set(looked)).index(looked[-1])
+            return [{"id": str(k + i), "title": "C# Java Developer", "company": f"Firm {k + i}", "text": "Easy Apply" if i == 1 else "", "applied": False, "kind": "old"} for i in (0, 1)]
+        return False
+page2 = Page2(); Ctx.pages = [page2]
+keep = runner._launch, runner.linkedin.ensure_login, runner.linkedin.search_pages, runner.linkedin.close_note, runner.discover.run, runner._sleep, runner._apply_one, runner.linkedin.GUARD["on"], runner._tidy
+runner._tidy = lambda *a: page2
+runner._launch, runner.linkedin.ensure_login = (lambda p, r: Ctx()), (lambda *a: True)
+runner.linkedin.search_pages = lambda kw, country, *a: [("old", f"https://x/{country}/{kw}")]
+runner.linkedin.close_note = lambda pg: ""
+portal_rounds = []
+runner.discover.run = lambda *a: portal_rounds.append(1) or 0
+runner._sleep = lambda sec: sec == 30 and runner.stop_event.set()     # idle: everything is done
+def one(page, job, run):
+    most[0] = max(most[0], db.q("SELECT COUNT(*) n FROM jobs WHERE status='new'")[0]["n"])
+    applied.append(job["url"]); db.set_job(job["id"], status="applied"); return None
+runner._apply_one = one
+db.set_setting("run", dict(RUN, queue_max=3, linkedin_guard=False, search_pause_min_sec=0, search_pause_max_sec=0, delay_min_sec=1, delay_max_sec=1)); runner.stop_event.clear()
+threading.Timer(25, runner.stop_event.set).start()
+try:
+    runner._session(None)
+finally:
+    runner._launch, runner.linkedin.ensure_login, runner.linkedin.search_pages, runner.linkedin.close_note, runner.discover.run, runner._sleep, runner._apply_one, runner.linkedin.GUARD["on"], runner._tidy = keep
+    runner.stop_event.clear()
+check("never more than your number in the queue", most[0] == 3, most)
+check("nothing is lost: every job of all four searches was applied to, each once", len(applied) == 8 and len(set(applied)) == 8, applied)
+check("it goes on where it stopped instead of starting over; the portals come after that", looked[0].endswith("Germany/C#") and looked[-1].endswith("USA/Java") and len(looked) <= 6 and len(portal_rounds) == 1, (looked, portal_rounds))
+Q = runner.discover.Queue(lambda: 999, 0, {})
+check("0 = no limit", Q.full("linkedin", 1) is False)
+
 # ---- the box on the page ----
+db.x("DELETE FROM jobs"); db.set_setting("search", dict(config.get("search"), countries=["Germany", "USA", "UAE"]))
+for i, place in enumerate(["Germany", "USA", "UAE"]): db.add_job(f"https://jobs.example.com/p{i}", "portal:Demo", "J", "F", place)
 srv = make_server("127.0.0.1", PORT, web.app, threaded=True); threading.Thread(target=srv.serve_forever, daemon=True).start()
 with sync_playwright() as p:
     b = p.chromium.launch(); ctx = b.new_context(viewport={"width": 1280, "height": 800}); pg = ctx.new_page(); errors = []

@@ -85,8 +85,22 @@ def remote_for(search, country):
     return bool(low) and low in {str(c).strip().lower() for c in (search.get("remote_countries") or [])}
 
 
+class Queue:
+    """Setting "queue_max": the search adds jobs only until so many wait, and remembers the place where it stopped."""
+    def __init__(self, waiting, most, left, no_easy=False):
+        self.waiting, self.most, self.left, self.no_easy, self.stopped = waiting, most, left, no_easy, False
+
+    def at(self, what):
+        return self.left.get(what, 0)
+
+    def full(self, what, n):
+        if self.most > 0 and self.waiting() >= self.most:
+            self.left[what], self.stopped = n, True
+        return self.stopped
+
+
 def run(page, portals, search, status, stop):
-    added = 0
+    added, queue, n_at = 0, search.get("_queue"), -1
     days = days_of(search)
     inc, exc = search.get("include_title") or "", search.get("exclude_title") or ""
     for portal in portals:
@@ -99,8 +113,14 @@ def run(page, portals, search, status, stop):
             continue
         for country in search.get("countries", []):
             for kw in search.get("keywords", []):
+                n_at += 1
                 if stop.is_set():
                     return added
+                if queue:
+                    if n_at < queue.at("portals"):
+                        continue
+                    if queue.full("portals", n_at):
+                        return added
                 if remote_for(search, country) and not re.search(r"\bremote\b", kw, re.I):
                     kw = kw + " remote"   # tick box "Remote jobs only"
                 url = portal["search_url"].replace("{keyword}", up.quote_plus(kw)).replace("{location}", up.quote_plus(country))
@@ -126,6 +146,8 @@ def run(page, portals, search, status, stop):
                         continue
                     if title and inc and not re.search(inc, title, re.I):
                         continue
+                    if queue and queue.full("portals", n_at):
+                        return added
                     if db.add_job(clean(hit), "portal:" + portal["name"], title, "", country):
                         added += 1
                     n += 1
