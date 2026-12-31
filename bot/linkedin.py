@@ -1,5 +1,6 @@
 """LinkedIn: find jobs and apply with Easy Apply, or on the company's own site when the job
 has a plain Apply button. You log in yourself in the bot's browser window."""
+import json
 import os
 import random
 import re
@@ -89,7 +90,7 @@ MODAL_JS = r"""
   document.querySelectorAll('[data-jbroot]').forEach(e => e.removeAttribute('data-jbroot'));
   const ds = [...document.querySelectorAll('[role=dialog], dialog')].filter(d => d.getBoundingClientRect().height > 0);
   const all = ds.map(d => (d.innerText || '').trim());
-  const limit = all.some(t => /Easy Apply limit|Limit für Einfach bewerben|tägliche.{0,30}limit/i.test(t));
+  const limit = all.some(t => /Easy Apply limit|Limit für Einfach bewerben|tägliche.{0,30}limit|limit (daily|the number of) (submissions|applications)|(reached|exceeded).{0,40}(daily |today.s ).{0,30}limit|(continue|keep) applying tomorrow|apply (again )?tomorrow/i.test(t));
   const m = ds.find(d => /^(Apply to|Apply|Bewerben|Bewerbung bei)/i.test((d.innerText || '').trim()) && d.querySelector('button'));
   if (m) m.setAttribute('data-jbroot', '1');
   const btns = m ? [...m.querySelectorAll('button')].map(b => (b.innerText || '').trim()).filter(Boolean) : [];
@@ -109,6 +110,15 @@ MODAL_JS = r"""
   const text = m ? flat(m) : '';
   return { open: !!m, btns, limit, sent, err: [...said].join(' | ').slice(0, 400), text: text.slice(0, 400), page: text + '\x1f' + values, empty };
 }
+"""
+
+NOT_OPEN = db.PerUser(lambda: {"n": 0})   # Easy Apply windows in a row that did not open
+SEEN_JS = r"""
+() => { const t = e => (e.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 300), vis = e => e.getClientRects().length > 0;
+  return { windows: [...document.querySelectorAll('[role=dialog], [role=alertdialog], dialog')].filter(vis).map(t).filter(Boolean).slice(0, 4),
+    alerts: [...document.querySelectorAll('[role=alert], [role=status], [data-test-artdeco-toast-item-type]')].filter(vis).map(t).filter(Boolean).slice(0, 4),
+    apply: [...document.querySelectorAll('button, a')].filter(b => vis(b) && /apply|bewerb/i.test(t(b))).slice(0, 6).map(b => b.tagName + ' ' + t(b).slice(0, 50) + ' ' + (b.getAttribute('href') || '').slice(0, 120)),
+    frames: [...document.querySelectorAll('iframe')].filter(vis).map(f => (f.src || '').slice(0, 100)).slice(0, 4) }; }
 """
 
 RESUME_JS = r"""
@@ -479,7 +489,31 @@ def apply(page, job, profile, skills, run, status):
             break
         page.evaluate(r"""() => { const a = [...document.querySelectorAll('a,button')].find(a => /^(Continue applying|Bewerbung fortsetzen)$/.test((a.innerText || '').trim())); if (a) a.click(); }""")
     if not st or not st["open"]:
-        raise NeedsYou("Easy Apply window did not open")
+        # once more with an ordinary mouse click: the page may not have been ready for the first one
+        try:
+            page.locator("main button, main a").filter(has_text=re.compile(r"^\s*(Easy Apply|Einfach bewerben)\s*$")).first.click(timeout=4000)
+            for _ in range(8):
+                page.wait_for_timeout(1000)
+                st = page.evaluate(MODAL_JS)
+                if st["open"] or st["limit"]:
+                    break
+        except Exception as e:
+            db.log(f"Easy Apply: the second click did not work: {str(e)[:120]}", "debug")
+    if st and st["limit"]:
+        raise DailyLimit()
+    if not st or not st["open"]:
+        seen = page.evaluate(SEEN_JS)
+        db.log(f"Easy Apply window did not open. Address: {page.url[:150]} - on the page: {json.dumps(seen, ensure_ascii=False)[:3000]}", "debug")
+        NOT_OPEN["n"] += 1
+        says = next((t for t in seen["windows"] + seen["alerts"] if t), "")
+        if NOT_OPEN["n"] >= 3:
+            # the same on job after job is not about the job: LinkedIn is not taking applications right now. The queue is kept.
+            NOT_OPEN["n"] = 0
+            db.log("LinkedIn did not open its Easy Apply window for 3 jobs in a row - no more LinkedIn applications today, the jobs stay in the queue"
+                   + (f". LinkedIn shows: \"{says[:200]}\"" if says else ""), "warn")
+            raise DailyLimit()
+        raise NeedsYou("Easy Apply window did not open" + (f" - LinkedIn shows: \"{says[:200]}\"" if says else ""))
+    NOT_OPEN["n"] = 0
 
     state, notes, same = {}, [], 0
     for step in range(20):

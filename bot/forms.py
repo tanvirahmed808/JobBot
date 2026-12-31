@@ -805,7 +805,7 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
         except (NeedAnswers, NeedsYou):
             raise
         except Exception as e:
-            if f.get("required") and not linkedin and d is not None and d["action"] in ("choose", "choose_index"):
+            if f.get("required") and not OPTIONAL_RX.search(f["label"]) and not linkedin and d is not None and d["action"] in ("choose", "choose_index"):
                 # a required choice that could not be set would go out with whatever the page had chosen
                 raise NeedsYou(f"could not set '{f['label'][:80]}' - set it yourself ({str(e)[:60]})")
             notes.append(f"could not fill '{f['label'][:50]}': {str(e)[:80]}")

@@ -268,6 +268,13 @@ with sync_playwright() as p:
           first.startswith("NeedAnswers") and li("li1.example.com") == "applied", first)
     second = li("li2.example.com")
     check("... and when it still does not go on, the note names the box and what LinkedIn says", "NeedsYou" in second and "Enter a whole number" in second, second)
+    shut = "<html><body><main><h1>Dev</h1><button>Easy Apply</button></main>%s</body></html>"
+    pages["li3.example.com"] = shut % "<div role=alert>Something went wrong with this job</div>"
+    pages["li4.example.com"] = shut % "<div role=dialog>We limit daily submissions to help each application get attention. Save this job and continue applying tomorrow.</div>"
+    three = [li("li3.example.com") for _ in range(3)]
+    check("the Easy Apply window does not open: the note says what LinkedIn shows; after three in a row LinkedIn rests and the queue is kept",
+          "Something went wrong" in three[0] and three[1].startswith("NeedsYou") and three[2].startswith("DailyLimit"), three)
+    check("LinkedIn says that today's limit is reached: that is no fault of the job", li("li4.example.com").startswith("DailyLimit"))
     db.x("DELETE FROM questions WHERE text LIKE '%ServiceNow%'")
     # ---- never "applied" without an application, never a second Send, never the wrong button ----
     pages["reg.example.com"] = """<html><body><h1>Create your account</h1><button onclick="document.body.innerHTML='<h1>Thank you for registering</h1>'">Register now</button></body></html>"""
