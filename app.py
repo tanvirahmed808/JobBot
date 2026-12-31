@@ -413,7 +413,7 @@ def api_state():
     uid = session["uid"]
     mine = runner.state["running"] and runner.state["user_id"] == uid
     counts = {r["status"]: r["n"] for r in db.q("SELECT status, COUNT(*) n FROM jobs WHERE " + SHOWN + " GROUP BY status")}
-    pending = db.q("SELECT COUNT(*) n FROM questions WHERE answer IS NULL OR answer=''")[0]["n"]
+    pending = db.q("SELECT COUNT(*) n FROM questions WHERE " + db.OPEN_Q)[0]["n"]
     profile = config.get("profile")
     files = {k: bool(profile.get(k)) and os.path.exists(db.abs_path(profile.get(k))) for k in ("cv_path", "cover_letter_path", "intro_video_path")}
     user = db.get_user(user_id=uid)
@@ -443,6 +443,7 @@ NEED_KINDS = [
     ("email", r"by e-mail only", "The company takes applications by e-mail only", "There is no form. Write to the address in the job's note yourself."),
     ("upload", r"required upload|CV file not found|did not take", "A file is missing", "The form wants a file the bot does not have - the job's note says which one."),
     ("list", r"could not read|not in the list|not one of the options|could not (set|choose)|no options to choose", "A list on the form could not be answered", "Try again. If it stays, choose the entry yourself in the tab the bot left open."),
+    ("cancelled", r"you cancelled a question", "You cancelled a question of the form", "The rest of the form was filled. Fill in the empty field yourself, or press \"Ask again\" on the Questions tab."),
     ("rejected", r"form was not accepted|did not confirm|error of its own|submit button is disabled|keeps asking", "The site did not accept the form", "The job's note says which field. Correct your answer under Questions or Profile, then Try again."),
     ("noform", r"no application form|could not find the application form|no submit button|no Next/Submit|did not open the company site|too many steps|stuck on", "No form was found on the page", "Try again: newer versions of the bot open more kinds of pages. If it stays, apply yourself."),
 ]
@@ -1070,7 +1071,9 @@ def api_queue_restore():
 # ---------------- questions (answer bank) ----------------
 @app.get("/api/questions")
 def api_questions():
-    rows = db.q("SELECT * FROM questions ORDER BY (answer IS NULL OR answer='') DESC, id DESC LIMIT 500")
+    rows = db.q("SELECT * FROM questions ORDER BY (" + db.OPEN_Q + ") DESC, (answer IS NULL OR answer=''), id DESC LIMIT 500")
+    for r in rows:
+        r["cancelled"] = bool(r["cancelled"]) and not r["answer"]
     done = [(r, tokens(r["text"])) for r in rows if r["answer"]]
     run, profile, skills, about = dict(config.get("run"), auto_answer=True), config.get("profile"), config.get("skills"), {}
 
@@ -1083,6 +1086,8 @@ def api_questions():
         r["jobs"] = db.q("""SELECT j.id, j.title, j.company FROM job_questions jq JOIN jobs j ON j.id=jq.job_id
                             WHERE jq.question_id=? LIMIT 3""", (r["id"],))
         r["suggestion"] = None
+        if r["cancelled"]:
+            continue
         if not r["answer"]:
             # what your Skills, CV and profile say: stands in the box already, you only save it
             try:
@@ -1120,6 +1125,24 @@ def api_translate():
     texts = [str(t)[:500] for t in (request.get_json(force=True).get("texts") or [])][:400]
     failed = []
     return jsonify(ok=True, map=translate.to_english(texts, failed=failed), failed=failed)
+
+
+@app.post("/api/questions/<int:qid>/cancel")
+def api_question_cancel(qid):
+    """You do not want to answer this one. back: true = ask it again."""
+    if request.get_json(force=True).get("back"):
+        db.uncancel_question(qid)
+        return jsonify(ok=True)
+    return jsonify(ok=True, jobs=db.cancel_question(qid))
+
+
+@app.post("/api/questions/cancel_all")
+def api_question_cancel_all():
+    n = jobs = 0
+    for r in db.q("SELECT id FROM questions WHERE " + db.OPEN_Q):
+        jobs += db.cancel_question(r["id"])
+        n += 1
+    return jsonify(ok=True, n=n, jobs=jobs)
 
 
 @app.post("/api/questions/<int:qid>")

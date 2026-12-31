@@ -258,6 +258,12 @@ Form mein aisi cheez ho jo sirf aap kar sakte hain (file jo bot ke paas nahi, pa
 bharta hai, kuch bhejta nahi, tab khula chhorta hai aur agli job par jata hai. Stop dabane par bot ka browser aur ye tabs band ho jate hain;
 "Finish it myself" bhare hue jawab phir bhi dikhata hai.
 
+## Sawal cancel karna
+
+Questions tab mein har khule sawal ke saath "Cancel" (ya sab ke liye "Cancel all"): sawal dobara nahi poochha jata aur jo job us ka
+intezar kar rahi thi woh list se hat jati hai. Kisi aur form mein wahi sawal aaye to bot baqi form bhar kar tab khula chhorta hai.
+"Ask again" sawal aur us ki job wapas lata hai.
+
 ## Queue saaf karna
 
 Dashboard par "Clear queue" (Jobs tab mein bhi): intezar karne wali saari jobs hat jati hain aur kahin gini nahi jatin; kuch bheja ya delete nahi hota.

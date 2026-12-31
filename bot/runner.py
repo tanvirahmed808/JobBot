@@ -509,6 +509,13 @@ def _apply_one(page, job, run):
         db.set_job(job["id"], status="skipped", note=str(e))
         db.log(f"SKIPPED: {label} - {e}")
     except forms.NeedAnswers as e:
+        gone = db.cancelled(e.qids)
+        if gone:   # you do not want to be asked this: the form is filled as far as it goes and stays open for you
+            note = f"{db.Q_CANCELLED} (\"{gone[0][:100]}\"), so that field is empty - the rest of this page is filled in: finish it in the open tab"
+            db.set_job(job["id"], status="needs_you", note=note)
+            db.drop_unasked([job["id"]])
+            db.log(f"NEEDS YOU: {label} - {note}", "warn")
+            return "needs_you"
         marks = ",".join("?" * len(e.qids))
         still = db.q(f"SELECT COUNT(*) n FROM questions WHERE id IN ({marks}) AND (answer IS NULL OR answer='')", tuple(e.qids))[0]["n"] if e.qids else 0
         if not still and not again:

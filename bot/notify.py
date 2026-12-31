@@ -69,7 +69,7 @@ def event(run, text):
 
 def _counts():
     n = {r["status"]: r["n"] for r in db.q("SELECT status, COUNT(*) n FROM jobs WHERE " + db.SHOWN + " GROUP BY status")}
-    open_q = db.q("SELECT COUNT(*) n FROM questions WHERE answer IS NULL OR answer=''")[0]["n"]
+    open_q = db.q("SELECT COUNT(*) n FROM questions WHERE " + db.OPEN_Q)[0]["n"]
     return (f"Applied today: {db.applied_today('%')}\nApplied in total: {n.get('applied', 0)}\n"
             f"Questions waiting for your answer: {open_q}\nJobs that need you: {n.get('needs_you', 0)}\n"
             f"Queued: {n.get('new', 0)}\n\nDashboard: http://127.0.0.1:5005")

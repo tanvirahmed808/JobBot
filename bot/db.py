@@ -231,6 +231,8 @@ def init():
             c.execute("ALTER TABLE jobs ADD COLUMN hidden INTEGER DEFAULT 0")
         if "outcome" not in cols:     # what came back: interview, rejected, offer ('' = nothing yet)
             c.execute("ALTER TABLE jobs ADD COLUMN outcome TEXT DEFAULT ''")
+        if "cancelled" not in {r["name"] for r in c.execute("PRAGMA table_info(questions)")}:   # 1 = you do not want to be asked this
+            c.execute("ALTER TABLE questions ADD COLUMN cancelled INTEGER DEFAULT 0")
         # An application without its day (sent by the older version) gets the day of its last change.
         # Done at every start and not only together with the new column, so an upgrade that was cut off
         # half-way is finished the next time. Jobs the site showed as applied already stay without a day.
@@ -655,8 +657,46 @@ def reask(text, kind, options, job_id):
     return r[0]["id"]
 
 
+OPEN_Q = "(answer IS NULL OR answer='') AND IFNULL(cancelled,0)=0"   # SQL: a question that waits for your answer
+Q_CANCELLED = "you cancelled a question of its form"
+
+
+def cancelled(qids):
+    """The texts of those questions that you cancelled and that have no answer since."""
+    return [r["text"] for i in qids for r in q("SELECT text FROM questions WHERE id=? AND cancelled=1 AND (answer IS NULL OR answer='')", (i,))]
+
+
+def drop_unasked(job_ids):
+    """These jobs do not wait for answers any more: their open questions go too, unless another waiting job has them."""
+    for j in job_ids:
+        x(f"""DELETE FROM questions WHERE {OPEN_Q} AND id IN (SELECT question_id FROM job_questions WHERE job_id=?)
+              AND id NOT IN (SELECT jq.question_id FROM job_questions jq JOIN jobs j ON j.id=jq.job_id WHERE j.status='needs_answer')""", (j,))
+
+
+def cancel_question(qid):
+    """You do not want to answer this: it is not asked again, and the jobs that wait for it are taken off the list.
+    Returns how many jobs that were."""
+    x(f"UPDATE questions SET cancelled=1 WHERE id=? AND {OPEN_Q}", (qid,))
+    if not cancelled([qid]):
+        return 0   # answered already (or gone): nothing to cancel
+    jobs = [r["id"] for r in q("SELECT j.id FROM jobs j JOIN job_questions jq ON jq.job_id=j.id WHERE jq.question_id=? AND j.status='needs_answer'", (qid,))]
+    for j in jobs:
+        x("UPDATE jobs SET status='skipped', hidden=1, note=?, updated=? WHERE id=? AND status='needs_answer'", (Q_CANCELLED, time.time(), j))
+    drop_unasked(jobs)
+    return len(jobs)
+
+
+def uncancel_question(qid):
+    """Ask it again; the jobs that were taken off the list for it wait for the answer again."""
+    if not cancelled([qid]):
+        return
+    x("UPDATE questions SET cancelled=0 WHERE id=?", (qid,))
+    x("""UPDATE jobs SET status='needs_answer', hidden=0, note='1 question(s) waiting in the Questions tab', updated=?
+         WHERE status='skipped' AND note=? AND id IN (SELECT job_id FROM job_questions WHERE question_id=?)""", (time.time(), Q_CANCELLED, qid))
+
+
 def answer_question(qid, answer):
-    x("UPDATE questions SET answer=? WHERE id=?", (answer, qid))
+    x("UPDATE questions SET answer=?, cancelled=0 WHERE id=?", (answer, qid))
     # re-queue jobs whose questions are now all answered
     jobs = q("SELECT DISTINCT job_id FROM job_questions WHERE question_id=?", (qid,))
     for j in jobs:

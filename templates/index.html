@@ -202,7 +202,7 @@
   <section id="tab-questions">
     <p class="hint">When a form asks something the bot does not know, it stops that application and asks you here. Your answer is saved and reused for every future form with the same question. The job is retried automatically.</p>
     <p id="learnMsg" style="color:var(--ok)"></p>
-    <p><button class="primary" id="saveFilled" onclick="saveFilled()" style="display:none"></button></p>
+    <p><button class="primary" id="saveFilled" onclick="saveFilled()" style="display:none"></button> <button id="cancelAllQ" onclick="cancelAllQ()" style="display:none"></button></p>
     <div id="questions"></div>
   </section>
 
@@ -698,7 +698,7 @@ async function restoreQueue() { const r = await api("/api/queue/restore", {}); t
 async function requeue(status) { await api("/api/jobs/requeue", { status }); loadJobs(); toast("Back in the queue. The bot takes them when it runs."); }
 let toastT = 0;
 function toast(text) { const t = $("toast"); t.textContent = text; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 3200); }
-const NEED_FIND = { captcha: "captcha", code: "security code", account: "account", email: "e-mail only", upload: "upload", list: "list", rejected: "not accepted", noform: "form", maybe: "Send was clicked", other: "" };
+const NEED_FIND = { captcha: "captcha", code: "security code", account: "account", email: "e-mail only", upload: "upload", list: "list", cancelled: "cancelled a question", rejected: "not accepted", noform: "form", maybe: "Send was clicked", other: "" };
 function needShow(k) { openJobs("needs_you"); $("jobSearch").value = NEED_FIND[k] || ""; loadJobs(); }
 async function needRetry(b) { if (!confirm(b.dataset.n + " job(s) go back into the queue and the bot tries them again when it runs. Go on?")) return;
   const r = await api("/api/jobs/requeue", { status: "needs_you", kind: b.dataset.k }); toast((r.n || 0) + " job(s) are back in the queue."); refresh(); }
@@ -787,7 +787,8 @@ async function loadQuestions() { const run = ++qRun, rows = await api("/api/ques
   // what you typed or chose but did not save yet stays, and so does the field you are in
   const typed = {}, at = document.activeElement && document.activeElement.id;
   $("questions").querySelectorAll('[id^="qa"]').forEach(e => { if (e.value !== (e.dataset.saved || "")) typed[e.id] = e.value; });
-  $("questions").innerHTML = rows.map(q => { const open = !q.answer; const opts = q.options.filter(o => o && !/^(select|choose|please|bitte|wähl)/i.test(o));
+  $("questions").innerHTML = rows.map(q => { if (q.cancelled) return `<div class="q"><div class="text">${esc(q.text)}</div><div class="row"><span class="hint">Cancelled: not asked any more.</span><button class="small" onclick="cancelQ(${q.id}, true)">Ask again</button></div></div>`;
+    const open = !q.answer; const opts = q.options.filter(o => o && !/^(select|choose|please|bitte|wähl)/i.test(o));
     const input = opts.length ? `<select id="qa${q.id}" data-saved="${esc(q.answer || "")}"><option value="">choose…</option>${opts.map(o => `<option value="${esc(o)}" data-tr="${esc(o)}" ${o === q.answer ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`
       : q.kind === "checkbox" ? `<select id="qa${q.id}" data-saved="${esc(q.answer || "")}"><option value="">choose…</option><option ${q.answer === "yes" ? "selected" : ""}>yes</option><option ${q.answer === "no" ? "selected" : ""}>no</option></select>`
       : `<input type="text" id="qa${q.id}" data-saved="${esc(q.answer || "")}" value="${esc(q.answer || "")}" placeholder="your answer">`;
@@ -795,7 +796,7 @@ async function loadQuestions() { const run = ++qRun, rows = await api("/api/ques
       <div class="hint" style="font-style:italic" data-tr="${esc(q.text)}"></div>
       <div class="hint">${q.jobs.map(j => esc((j.title || "job #" + j.id) + (j.company ? " (" + j.company + ")" : ""))).join(" · ")}</div>
       ${q.suggestion ? `<div class="sugg">${q.suggestion.text ? `Filled in from a similar question: "${esc(q.suggestion.text)}"` : "Filled in from your Skills, CV and profile"} → <b>${esc(q.suggestion.answer)}</b> - check it, then save</div>` : ""}
-      <div class="row">${input}<button class="${open ? "primary" : ""}" onclick="answer(${q.id})">${open ? "Save answer" : "Update"}</button>${open && (S.run || {}).ai_drafts ? `<button onclick="aiDraft(${q.id}, this)" title="Claude writes a draft from your profile and CV. You read it, correct it, and save it yourself.">Draft with AI</button>` : ""}<span class="hint" id="qd${q.id}"></span></div></div>`; }).join("")
+      <div class="row">${input}<button class="${open ? "primary" : ""}" onclick="answer(${q.id})">${open ? "Save answer" : "Update"}</button>${open ? `<button onclick="cancelQ(${q.id})" title="Do not ask this any more. The job that waits for it is taken off the list.">Cancel</button>` : ""}${open && (S.run || {}).ai_drafts ? `<button onclick="aiDraft(${q.id}, this)" title="Claude writes a draft from your profile and CV. You read it, correct it, and save it yourself.">Draft with AI</button>` : ""}<span class="hint" id="qd${q.id}"></span></div></div>`; }).join("")
     || `<p class="hint">No questions yet.</p>`;
   $("questions").querySelectorAll('[id^="qa"]').forEach(e => { if (e.dataset.saved === undefined) return;
     // a list keeps the saved answer only when it is one of its options
@@ -805,6 +806,7 @@ async function loadQuestions() { const run = ++qRun, rows = await api("/api/ques
     if (typed[e.id] !== undefined) { const saved = e.value; e.value = typed[e.id]; if (e.value !== typed[e.id]) e.value = saved; } });
   const ready = rows.filter(q => !q.answer && q.suggestion && $("qa" + q.id) && $("qa" + q.id).value.trim()).map(q => q.id), all = $("saveFilled");
   all._ids = ready; all.style.display = ready.length > 1 ? "" : "none"; all.textContent = "Save all " + ready.length + " filled in answers";
+  const nOpen = rows.filter(q => !q.answer && !q.cancelled).length, ca = $("cancelAllQ"); ca.style.display = nOpen > 1 ? "" : "none"; ca.textContent = "Cancel all " + nOpen + " open questions";
   if (at && /^qa\d+$/.test(at) && $(at)) $(at).focus();
   translateShown(); }
 // English under each question and next to each option. The original text stays: it is what the form asked and what is sent.
@@ -829,6 +831,10 @@ async function translateShown() { if (!S.run || !S.run.translate_questions) retu
     if (!got && (!failed.length || dead >= 2)) break;   // the translators cannot be reached now: next time the tab is opened
     left = left.filter(t => known[t] === undefined && (tries[t] || 0) < 3);
     left = [...left.filter(t => !tries[t]), ...left.filter(t => tries[t])]; } }   // a text that failed waits at the end
+async function cancelQ(id, back) { const r = await api(`/api/questions/${id}/cancel`, { back: !!back });
+  toast(back ? "The question is asked again." : "Cancelled." + (r.jobs ? ` ${r.jobs} waiting job(s) taken off the list.` : "")); loadQuestions(); refresh(); }
+async function cancelAllQ() { if (!confirm("Cancel all open questions? They are not asked any more, and the jobs that wait for them are taken off the list. \"Ask again\" brings a question and its job back.")) return;
+  const r = await api("/api/questions/cancel_all", {}); toast(`${r.n || 0} question(s) cancelled, ${r.jobs || 0} job(s) taken off the list.`); loadQuestions(); refresh(); }
 async function answer(id) { const v = $("qa" + id).value.trim(); if (!v) return; const r = await api("/api/questions/" + id, { answer: v });
   if (r.learned_skill) { $("learnMsg").textContent = `Learned: "${r.learned_skill}" was added to your skills, so this question is answered automatically from now on.`; await loadSettings(); }
   loadQuestions(); refresh(); }
