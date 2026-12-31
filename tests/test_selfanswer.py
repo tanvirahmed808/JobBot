@@ -1,0 +1,86 @@
+"""Auto answers: what is not known word for word is told from profile, Skills, CV and earlier answers - with the smaller claim, never a made-up one."""
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fixture
+fixture.setup()
+from bot import answers, config
+
+bad = 0
+CV = """Alex Sample
+Senior .NET Developer
+Summary
+Senior developer for enterprise web applications.
+Work experience
+01/2023 - 06/2026 Senior Full Stack Developer
+Sample Systems, Lahore
+- Built REST services in .NET 9 and C# with Microservices for the ministry of education, using AI-assisted development.
+- Implemented Redis caching and SQL Server tuning, reducing database load by 40%.
+12/2019 - 11/2021 Full Stack Developer
+Demo Software, Lahore
+- Built Angular modules for a hospital management system used by 1,000 people every day.
+- Developed inventory and purchase modules for an ERP with ASP.NET MVC and SQL Server.
+"""
+SK = {"C#": 8, ".NET": 8, "SQL Server": 8, "Angular": 6, "Python (Programming Language)": 4, "Amazon Web Services (AWS)": 4, "React.js": 4, "production": 8}
+P = {"country": "Pakistan", "city": "Lahore", "nationality": "Pakistani", "work_permit": False, "needs_sponsorship": False, "eu_citizen": False, "willing_to_relocate": True, "onsite_ok": True,
+     "total_years": 8, "current_title": "Senior Developer", "phone": "+923001234567", "salary": "66000", "salary_currency": "EUR", "notice_period": "30 days",
+     "degree": "Bachelor of Science in Computer Science", "has_degree": True, "heard_from": "LinkedIn", "languages": {"english": "C1", "german": "A1"}}
+RUN = {"auto_answer": True, "auto_experience": "cv", "auto_years": "", "auto_text": ""}
+YN = ["Yes", "No"]
+
+
+def say(q, kind="radio", opts=YN, told=(), p=P, run=RUN, company=""):
+    return answers.default_answer(q, kind, list(opts) if kind in ("radio", "select", "checkgroup") else [], run, p, SK, CV, told, company)
+
+
+def check(name, got, want):
+    global bad
+    ok = want(got) if callable(want) else got == want
+    bad += not ok
+    print("ok  " if ok else "FAIL", name, "" if ok else f"-> {got!r}")
+
+
+# ---- Skills as a question writes them ----
+yrs = lambda q: (answers.decide({"kind": "text", "label": q, "options": [], "required": True}, P, SK) or {}).get("value")
+check("Python (Programming Language) is asked as Python", yrs("How many years of work experience do you have with Python?"), "4")
+check("Amazon Web Services (AWS) is asked as AWS", yrs("How many years of work experience do you have with AWS?"), "4")
+check("a Skills entry that every question contains is no skill", yrs("How many years of experience do you have with Rust in production?"), None)
+# ---- work ----
+check("a hospital system in the CV is experience in healthcare", say("Do you have experience in the healthcare industry?"), "Yes")
+check("... and its years are those of that job", say("How many years experience with healthcare data do you have?*", "select", ["Select an option", "0-1 Year", "2-4 Years", "5+ Years"]), lambda v: v in ("0-1 Year", "2-4 Years"))
+check("a product that is nowhere: No and 0", (say("Have you worked with Snowflake?"), say("How many years of experience do you have with Snowflake?", "text")), ("No", "0"))
+check("a management SYSTEM is no management experience", say("How many years of Management experience do you currently have?", "text"), "0")
+check("... what you said to it before counts", say("How many years of Management experience do you currently have?", "text", told=[("How many years of Project Management experience do you have?", "2")]), "2")
+check("a special thing that only shares a word with the CV is No", say("Have you deployed an LLM gateway or proxy that controls which models staff can use, with logging and key management?"), "No")
+check("half of an and-list is not claimed", say("Do you have experience with Redis and Snowflake?"), "No")
+check("at least N years: only with that many", (say("Do you have 5+ years of experience with Angular?"), say("Do you have 10+ years of experience with Redis?")), ("Yes", "No"))
+check("sales and certificates are never claimed", (say("Do you have B2B or SaaS sales experience?"), say("Do you have the following license or certification: Certified Information Systems Security Professional?")), ("No", "No"))
+check("which of these: only those you know", say("Which frontend frameworks have you worked with (React, Angular, Vue, etc.)? *", "text"), "React, Angular")
+check("a level: never the highest claim, none when there is nothing", (say("Which best describes your experience with AWS?", "select", ["I've architected and operated complex systems", "I've built and deployed applications", "I have no experience"]),
+      say("Which best describes your experience with Snowflake?", "select", ["I've architected and operated complex systems", "I've built and deployed applications", "I have no experience"])), ("I've built and deployed applications", "I have no experience"))
+check("tick what you know", (say("Angular", "checkbox"), say("LabVIEW", "checkbox"), say("I agree to the terms", "checkbox")), ("yes", "no", None))
+check("a written answer is made of sentences that stand in the CV", say("Describe your experience improving database performance with caching. *", "textarea"), lambda v: v and "Implemented Redis caching and SQL Server tuning" in v and "8 years" in v)
+# ---- facts ----
+check("permits: No for another country, never for your own", (say("Are you eligible to work in the U.S. without visa sponsorship?"), say("Do you have a residence permit for Germany?*", "select", ["Please select", "yes", "no"]),
+      say("Are you authorized to work in Pakistan without sponsorship?")), ("No", "no", None))
+check("... with a work permit it is asked", say("Are you eligible to work in the U.S. without visa sponsorship?", p=dict(P, work_permit=True)), None)
+check("... and \"do you need sponsorship\" is not answered by this", say("Will you now or in the future require sponsorship?"), None)
+check("the company you apply to is not in your CV: never worked there", (say("Have you previously worked for Acme or an Acme affiliated company?"), say("Bist Du aktuell bei der Muster Group beschäftigt? *", opts=["ja", "nein"]),
+      say("Have you ever worked for our company before?", company="Acme")), ("No", "nein", "No"))
+check("... a company of your CV is asked", say("Have you previously worked for Demo Software?"), None)
+check("where you live, as this form lists it", say("Where are you based?*", "select", ["New York City", "Other US city", "Outside of the US"]), "Outside of the US")
+check("... never a state you do not live in", say("Where are you located?*", "select", ["", "Alabama", "Alaska"]), None)
+check("a language that is not in the profile", say("Do you speak Portuguese?"), "No")
+check("voluntary statements: what you told before, else \"decline\"", (say("Veteran Status", opts=["I am a veteran", "I am not a protected veteran", "I decline to self-identify"], told=[("Veteran Status *", "I am not a protected veteran")]),
+      say("Race", opts=["Asian", "White", "Decline to self-identify"])), ("I am not a protected veteran", "Decline to self-identify"))
+check("a conviction is never made up: asked until you told it once", (say("Have you ever been convicted of a felony?"), say("Have you ever been convicted of a felony?", told=[("Do you have a criminal record?", "No")])), (None, "No"))
+check("two different answers of yours: asked", say("Have you ever been convicted of a felony?", told=[("Do you have a criminal record?", "No"), ("Were you ever convicted of an offense?", "Yes")]), None)
+check("advertising by text message is declined", say("Do you agree to receive text messages about your application?"), "No")
+check("phone type and code", (say("Phone Device Type", "select", ["Mobile", "Landline"]), say("Country Phone Code", "select", ["Germany (+49)", "Pakistan (+92)"])), ("Mobile", "Pakistan (+92)"))
+check("salary in another currency and a start date are asked", (say("What is your expected monthly salary (AED)?", "text"), say("Can you start on 4 January 2027?")), (None, None))
+check("boxes that are no question", (say("Search", "text"), say("Password", "text")), (None, None))
+check("switched off: nothing is answered; unclear switched off: unclear is asked", (say("Have you worked with Snowflake?", run=dict(RUN, auto_answer=False)), say("Do you have experience in the healthcare industry?", run=dict(RUN, auto_unclear=False))), (None, None))
+check("the setting is off for a new user", config.DEFAULT_RUN["auto_answer"], False)
+print("ALL OK" if not bad else f"{bad} wrong")
+sys.exit(bool(bad))

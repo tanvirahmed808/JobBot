@@ -178,7 +178,7 @@ with sync_playwright() as p:
           "Developed modules for a hospital management system and an ERP. LLM integration with GPT-4o and prompt engineering in client projects. ") * 3
     SK = {"C#": 8, "SQL Server": 8, "PostgreSQL": 1, "Angular": 6, "Azure": 1, "Artificial Intelligence (AI)": 2}
     PR = {"country": "Pakistan", "city": "Lahore", "total_years": 8, "current_title": "Senior Developer", "work_permit": False, "needs_sponsorship": False}
-    cvr = {"auto_answer": True, "auto_experience": "cv", "auto_years": "", "auto_text": ""}
+    cvr = {"auto_answer": True, "auto_unclear": False, "auto_experience": "cv", "auto_years": "", "auto_text": ""}
     by = lambda t, k="radio", o=("Yes", "No"), told=(), run_=None: _an.default_answer(t, k, list(o) if k in ("radio", "select") else [], run_ or cvr, PR, SK, CV, told)
     check("from the CV: a technology that is in it is Yes, one that is not is No",
           by("Have you worked with Redis?") == "Yes" and by("Do you have hands-on experience implementing LaunchDarkly, including feature flags?") == "No"
@@ -229,6 +229,16 @@ with sync_playwright() as p:
           n_open >= 1 and db.bank_answer("How many years of work experience do you have with ServiceNow?") == "0" and db.q("SELECT status FROM jobs WHERE id=?", (wj,))[0]["status"] == "new", n_open)
     config.cv_text = real_cv
     db.x("DELETE FROM jobs WHERE id IN (?,?)", (fj, wj)); db.x("DELETE FROM job_questions WHERE job_id IN (?,?)", (fj, wj))
+    # a list without the answer you usually give ("LinkedIn"): the entry that says the same
+    pages["heard.example.com"] = """<html><body><form><label for=e>E-Mail</label><input id=e type=email required>
+      <label for=h>How did you hear about us? *</label><select id=h required><option>Please select</option><option>Flyer</option><option>Other</option></select>
+      <button type=submit>Send</button></form></body></html>"""
+    pg.goto("https://heard.example.com/job/1"); db.set_setting("run", dict(config.get("run"), auto_unclear=True))
+    try:
+        forms.fill(pg, fj, dict(config.get("profile"), heard_from="LinkedIn"), SK); r_h = pg.input_value("#h")
+    except Exception as e:
+        r_h = f"{type(e).__name__}: {e}"
+    check("on a form: the place you say is not in the list, Other is taken instead of asking", r_h == "Other", r_h)
     db.set_setting("run", dict(config.get("run"), auto_answer=False)); db.x("DELETE FROM questions WHERE text LIKE '%Snowflake%' OR text LIKE '%ServiceNow%'")
     # ---- LinkedIn does not go on: the box that was left empty as "optional" is needed ----
     from bot import linkedin as _li

@@ -522,11 +522,11 @@ def _fill_text(page, f, value, exact=False):
         pass
 
 
-def self_answer(label, kind, labels, run, profile, skills):
+def self_answer(label, kind, labels, run, profile, skills, company=""):
     """The bot's own answer to a question nobody answered yet (setting "auto_answer"), or None = ask."""
     if not (run or {}).get("auto_answer"):
         return None
-    return answers.default_answer(label, kind, labels, run, profile, skills, config.cv_text(), db.told())
+    return answers.default_answer(label, kind, labels, run, profile, skills, config.cv_text(), db.told(), company)
 
 
 def answer_open(run, profile, skills):
@@ -629,6 +629,7 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
     was_set = state.setdefault("set", {})   # custom fields the bot filled for this job, and what they showed after it
     near = lambda a, b: bool(a.strip() and b.strip()) and (answers.norm(a) in answers.norm(b) or answers.norm(b) in answers.norm(a))
     # "If yes, which ones?" comes after everything else: what it follows must be answered first
+    company = next((r["company"] for r in db.q("SELECT company FROM jobs WHERE id=?", (job_id,))), "") or ""
     follow = lambda f: bool(f["kind"] in ("text", "textarea", "select") and answers.FOLLOW_UP.search(answers.question(f["label"])))
     fields.sort(key=follow)
     given = {}   # {place on the page: the answer the bot gave there}
@@ -716,7 +717,7 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
                 if NOT_A_QUESTION.search(f["label"]):
                     # the box sits next to an error message of the page: that is no question to put to you
                     raise NeedsYou(f"the page shows an error of its own next to a required field (\"{f['label'][:100]}\") - look at the open tab")
-                own = self_answer(f["label"], kind, labels, run_set, profile, skills)
+                own = self_answer(f["label"], kind, labels, run_set, profile, skills, company)
                 if own is not None:
                     # setting "Answer new questions by itself": your default is kept with your answers (Questions tab:
                     # seen there and changed there), and from here on the question is answered like any other
@@ -759,6 +760,13 @@ def fill(page, job_id, profile, skills, root=None, linkedin=False, keep_prefille
                 if i is None:
                     if f.get("value") and keep_prefilled and not saved and not page_default:
                         continue
+                    own = None if here else self_answer(f["label"], kind, labels, run_set, profile, skills, company)
+                    if own in labels and (f.get("required") or linkedin):
+                        # what you usually say is not in this list ("LinkedIn"): the entry that says the same ("Other")
+                        i = labels.index(own)
+                        given[f.get("pos")] = own
+                        db.log(f"ANSWERED by itself: \"{f['label'][:90]}\" = {own[:60]}")
+                if i is None:
                     if f.get("required") or linkedin:
                         if here:
                             raise NeedsYou(f"your answer '{here[:60]}' is not one of the options of '{f['label'][:80]}' - nothing was guessed")

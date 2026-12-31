@@ -61,9 +61,25 @@ def fmt_date(iso, input_type):
     return d.isoformat() if input_type == "date" else d.strftime("%d.%m.%Y")
 
 
+def called(name):
+    """The ways a question may write a skill of your list: "Python (Programming Language)" is asked as "Python",
+    "Amazon Web Services (AWS)" as "AWS", "React.js" as "React"."""
+    low = re.sub(r"\s+", " ", (name or "").lower()).strip()
+    out = [low]
+    m = re.fullmatch(r"(.+?)\s*\(([^)]+)\)", low)
+    if m:
+        out.append(m.group(1))
+        if re.fullmatch(r"[a-z0-9+#.]{2,6}", m.group(2)):
+            out.append(m.group(2))
+    out += [o[:-3] for o in list(out) if o.endswith(".js") and len(o) > 5]
+    # a word every question contains ("production") is no skill
+    return [o for o in out if len(o) > 1 and o not in ("production", "development", "software", "programming language", "experience", "work")] or [low + "\x00"]
+
+
 def find_skill(ql, skills):
-    for name in sorted(skills, key=len, reverse=True):
-        if re.search(r"(?<![\w#+.])" + re.escape(name.lower()) + r"(?![\w#+])", ql):
+    names = sorted(((way, name) for name in skills for way in called(name)), key=lambda x: len(x[0]), reverse=True)
+    for way, name in names:
+        if re.search(r"(?<![\w#+.])" + re.escape(way) + r"(?![\w#+])", ql):
             return name
     return None
 
@@ -88,7 +104,7 @@ def named_skills(ql, skills):
     out = {}
     for name, years in (skills or {}).items():
         low = name.lower()
-        rx = [r"(?<![\w#+.])" + re.escape(low) + r"(?![\w#+])"] + [alias for mine, alias in SKILL_ALIASES if re.search(mine, low)]
+        rx = [r"(?<![\w#+.])" + re.escape(way) + r"(?![\w#+])" for way in called(name)] + [alias for mine, alias in SKILL_ALIASES if re.search(mine, low)]
         if any(re.search(r, ql) for r in rx):
             try:
                 out[name] = float(years)
@@ -952,7 +968,7 @@ ASK_ALWAYS = re.compile(
     r"on-?site|travel|reise|clearance|age\b|alter\b|birth|geburt", re.I)
 YES_OPTION = re.compile(r"^\W*(yes|ja|oui|s[i\u00ed]|true)\W*$", re.I)
 NO_OPTION = re.compile(r"^\W*(no|nein|non|false)\W*$", re.I)
-ABOUT_WORK = re.compile(r"experience|erfahrung|worked (with|on|in)|hands-on|familiar|proficien|knowledge of|built|deployed|designed|"
+ABOUT_WORK = re.compile(r"experience|did you work|angewendet|erfahrung|worked (with|on|in)|hands-on|familiar|proficien|knowledge of|built|deployed|designed|"
                         r"implemented|developed|used\b|gearbeitet|kennst|vertraut|praktisch", re.I)
 YEARS_OF = re.compile(r"how many years|years of [\w /&.+#-]{0,40}experience|wie viele jahre|jahre [\w ]{0,30}erfahrung", re.I)
 
@@ -991,21 +1007,28 @@ def _in(term, text):
         len(term) > 4 and term.lower().endswith("s") and bool(re.search(r"(?<![\w#+])" + re.escape(term.lower()[:-1]) + r"(?![\w#+])", text)))
 
 
+def _name_of(parts):
+    """A name without the question words around it ("Do Kafka" -> "Kafka"), "" when nothing is left."""
+    while parts and parts[0].strip(".,-/").lower() in NO_NAME:
+        parts.pop(0)
+    while parts and parts[-1].strip(".,-/").lower() in NO_NAME:
+        parts.pop()
+    name = " ".join(parts).strip(".,-/ ")
+    return name if len(name) > 1 and name.lower() not in ABOUT_FILLER else ""
+
+
 def subject(label):
     """What a question about experience is about: (names, words). names: products and technologies (written with a capital
     letter, or known from the catalogue of skills), words: everything else that is no filler."""
     text = re.sub(r"\s+", " ", re.sub(BRACKET_MARK, " ", label or "")).strip()
     text = re.sub(r"\b(e\.g\.|i\.e\.|etc\.?)", " ", text, flags=re.I)
     names = []
-    for m in re.finditer(r"(?<![\w])[A-Z][\w+#./&-]*(?: (?:[A-Z][\w+#./&-]*|\d+(?:\.\d+)?\b))*", text):
-        parts = m.group(0).split()
-        while parts and parts[0].strip(".,-/").lower() in NO_NAME:
-            parts.pop(0)
-        while parts and parts[-1].strip(".,-/").lower() in NO_NAME:
-            parts.pop()
-        name = " ".join(parts).strip(".,-/ ")
-        if name and name.lower() not in ABOUT_FILLER and len(name) > 1:
-            names.append(name)
+    german = bool(re.search(r"\b(hast|haben|sie|du|bringst|deine?[rnm]?|ihre?[rnm]?|wie|welche[rs]?|und|mit|der|die|das)\b", text.lower())) and not re.search(r"\b(the|you|your|with)\b", text.lower())
+    # in German every noun has a capital letter: there only what looks like a product counts (SAP, LangChain, .NET)
+    caps = re.finditer(r"(?<![\w])[A-Z][\w+#./&-]*(?: (?:[A-Z][\w+#./&-]*|\d+(?:\.\d+)?\b))*", text) if not german else \
+        re.finditer(r"(?<![\w])(?:[A-ZÄÖÜ]{2,}\d*|[A-Z][a-z0-9]+[A-Z][\w+#]*)(?![\w])", text)
+    for m in caps:
+        names += [n for n in [_name_of(m.group(0).split())] if n]
     low = text.lower()
     for known, rx, _, _ in cvparse.SKILL_RX:
         if rx.search(low) and not any(rx.search(n.lower()) for n in names):
@@ -1024,7 +1047,7 @@ SOFT = r"manag|leader|lead\b|consult|strateg|communicat|support|sales|marketing|
 def evidence(label, skills, cv_text):
     """Do your Skills and your CV say that you have worked with what the question is about?
     True: it is there. False: nothing of it is there. None: part of it, or something close to it - you have to say."""
-    have = " ; ".join(n.lower() for n, y in (skills or {}).items() if str(y) not in ("0", "0.0", "")) + " ; " + re.sub(r"\s+", " ", cv_text or "").lower()
+    have = " ; ".join(" ; ".join(called(n)) for n, y in (skills or {}).items() if str(y) not in ("0", "0.0", "")) + " ; " + re.sub(r"\s+", " ", cv_text or "").lower()
     if len(re.sub(r"\W", "", cv_text or "")) < 300:
         return None   # no readable CV: "it is not in there" would say nothing
     names, words = subject(label)
@@ -1035,7 +1058,7 @@ def evidence(label, skills, cv_text):
     there = [t for t in terms if _in(t, have)]
     if len(there) == len(terms):
         gone = [w for w in words if not _in(w, have)] if names else []
-        if len(gone) >= 2 and len(gone) * 2 > len(words):
+        if len(gone) >= 2 and len(gone) * 3 > len(words):
             return None   # "security controls for an LLM application": LLM is in the CV, the rest is not
         # all of it is there. Several loose words that only happen to stand somewhere in the CV are no proof.
         return True if names or len(terms) <= 2 or re.search(r"\b" + r"\W+(?:\w+\W+){0,2}".join(re.escape(t) for t in terms), have) else None
@@ -1093,10 +1116,17 @@ WHY = re.compile(r"\bwhy\b.{0,60}\b(role|position|job|us|company|join\w*|apply\w
                  r"(good|right|great|strong) fit (for|as|at)|über (sich|dich)", re.I)
 
 
+def top_skills(skills):
+    """Your technologies, the longest known first. Entries that are no technology ("production", "Databases") are left out."""
+    known = {n.lower() for n, _, _, _ in cvparse.CATALOG} | {"python", "aws", "react"}
+    num = lambda y: float(y) if re.fullmatch(r"\d+(\.\d+)?", str(y)) else 0
+    return [re.sub(r"\s*\(programming language\)", "", n, flags=re.I) for n, y in sorted((skills or {}).items(), key=lambda kv: -num(kv[1])) if num(y) > 0 and (set(called(n)) & known)]
+
+
 def own_words(p, skills):
     """A few true sentences about you, made only from your profile and Skills."""
     title, years = str(p.get("current_title") or "").strip(), p.get("total_years")
-    top = [n for n, y in sorted((skills or {}).items(), key=lambda kv: -float(kv[1]) if re.fullmatch(r"\d+(\.\d+)?", str(kv[1])) else 0) if str(y) not in ("0", "")][:5]
+    top = top_skills(skills)[:5]
     if not years or not top:
         return None
     a = "an" if title[:1].lower() in "aeiou" and title else "a"
@@ -1104,7 +1134,30 @@ def own_words(p, skills):
         "This position matches the work I have been doing, and I would be glad to tell you more about it in a conversation."
 
 
-def default_answer(label, kind, labels, run, profile=None, skills=None, cv_text="", asked=()):
+def default_answer(label, kind, labels, run, profile=None, skills=None, cv_text="", asked=(), company=""):
+    """See _default(): the plain cases. With "auto_unclear" on (it is, unless switched off) what is unclear there is not asked
+    but told from profile and CV with the smaller claim: see selfanswer.py."""
+    if not (run or {}).get("auto_answer") or not question(label) or NO_QUESTION.match(label or ""):
+        return None
+    from . import selfanswer
+    full, p = (run.get("auto_unclear", True) is not False), profile or {}
+    opts = [l.strip() for l in (labels or []) if l.strip() and not re.match(PLACEHOLDER, l, re.I)]
+    if full:
+        own = selfanswer.facts(label, kind, opts, p, skills, cv_text, asked, company)
+        if own is not None:
+            return own
+    own = _default(label, kind, labels, run, p, skills, cv_text, asked)
+    if own is None and full and str(run.get("auto_experience") or "cv").lower() == "cv" and not ASK_ALWAYS.search(WORK_WORDS.sub(" ", question(label))) \
+            and not FOLLOW_UP.search(question(label)):
+        own = selfanswer.work(label, kind, opts, p, skills, cv_text, asked)
+    return own
+
+
+# these words are in ASK_ALWAYS for questions about you; in a question about your work they mean something else
+WORK_WORDS = re.compile(r"programming languages?|query language|language models?|web-based|cloud-based|based on|llm based|(your|in a|technical) background|privacy tools|sales targets", re.I)
+
+
+def _default(label, kind, labels, run, profile=None, skills=None, cv_text="", asked=()):
     """The answer to a question nobody answered yet, or None (= ask you). Only with the setting "auto_answer", and never
     for one of ASK_ALWAYS. Where it comes from:
     (1) experience with something: "auto_experience" = "cv" looks into your Skills and your CV - it is there: Yes, nothing

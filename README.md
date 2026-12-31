@@ -219,12 +219,17 @@ A question nobody answered yet normally stops the job until you answer it. Switc
   something close to it (healthcare, and a hospital system in the CV), half of a list, or project management and the like -
   you are asked. A field of work takes the years of its skills ("databases" = SQL Server). `auto_experience` = Yes or No
   sends that answer every time instead; `auto_years` is the number for years the bot cannot tell.
+- **Unclear from Skills and CV** (`auto_unclear`, on): not asked, the smaller claim is taken - No, fewer years (from the dates of
+  the jobs in the CV that name it), the level that fits the years. Written questions get sentences that stand in your CV.
+- **About you**: never worked at the company you apply to (it is not in the CV), no permit or citizenship of another country
+  when the profile has none, where you live, languages, notice period, phone type. Voluntary statements (disability, veteran,
+  ethnicity): what you told before, else "decline". Convictions and the like: what you told once, else asked.
 - **The same fact in other words** (non-compete, government employee): your earlier answer.
 - **"If yes, which ones?"** after a question answered with No: N/A.
 - **"Why this job?" / "about yourself"**: a few sentences from your profile, or your own text (`auto_text`).
 
-Never this way: work permit, visa, citizenship, convictions, health, salary, dates, consents, languages. Those are answered
-from the profile or asked once. Every answer given this way is in the Improvements list and on the Questions tab, where you
+Never made up: a permit, a certificate, sales results, a conviction, a salary in another currency, a start date. Those come
+from the profile or are asked once. Every answer given this way is in the Improvements list and on the Questions tab, where you
 can change it. With the setting off, the Questions tab has these answers filled in already: check them and press Save.
 
 LinkedIn Easy Apply: when LinkedIn stays on a step, a box it needs was not marked as required. The bot then fills (or asks)

@@ -86,6 +86,7 @@ DEFAULT_RUN = {
     # Never for questions about permits, visa, citizenship, convictions, health, salary, dates, consents - those are asked.
     "auto_answer": False,
     "auto_experience": "cv",      # ... experience with X: "cv" = Yes when X is in your Skills or CV, No / 0 years when nothing of it is there, else ask. Or "Yes" / "No": always that
+    "auto_unclear": True,         # ... unclear from Skills and CV: do not ask, take the smaller claim (No, fewer years, sentences of the CV). Off = ask
     "auto_years": "",             # ... years of experience with an X the bot cannot tell from Skills and CV (empty = 0 when it is not in the CV, else ask)
     "auto_text": "",              # ... a question that wants a written answer (empty = for "why / about you" a few sentences from the profile, else ask)
     "make_accounts": False,       # a site that only takes applications with an account: the bot makes ONE for you there (your name and e-mail, a password of its own) and logs in with it. OFF unless you switch it on
@@ -240,7 +241,7 @@ def cv_text():
                 _cv_texts[key] = ""
         if _cv_texts[key] not in out:
             out.append(_cv_texts[key])
-    return "\n".join(out)
+    return "\n\x0c\n".join(out)   # one CV after the other: the dates of each belong to its own jobs
 
 
 def cv_for(job, profile):

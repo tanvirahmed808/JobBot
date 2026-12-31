@@ -344,6 +344,7 @@ const RUN_LABELS = { dry_run:"Dry run: fill forms but do NOT submit", linkedin_e
   skip_optional:"Optional questions: leave them empty instead of asking me (off = ask them too)",
   auto_answer:"Answer new questions by itself: a question nobody answered yet gets your default below instead of waiting for you. It is sent to employers as YOUR answer - every one is listed under Improvements and can be changed on the Questions tab",
   auto_experience:"... experience with X: cv = Yes when X is in your Skills or CV, No (or 0 years) when nothing of it is there, and you are asked when it is unclear. Or write Yes or No to send that every time",
+  auto_unclear:"... unclear from Skills and CV: do not ask me, take the smaller claim (No, fewer years, sentences of my CV). Off = ask me",
   auto_years:"... \"How many years of experience with X?\" when Skills and CV do not tell: this number (empty = 0 if X is not in your CV, else ask me)",
   auto_text:"... a question that wants a written answer: this text (empty = \"why this job\" gets a few sentences from your profile, else ask me)",
   reuse_similar_answers:"A question that says the same as one you already answered, only in other words: use your earlier answer (off = ask again)",
@@ -491,7 +492,7 @@ async function loadSettings() {
   $("s_countries").oninput = () => remoteBoxes(remoteChosen()); $("s_remote").onchange = () => remoteBoxes(remoteChosen());
   // the settings in groups, so each one is found where you look for it; a setting no group names goes under "Other"
   const GROUPS = [["Applying", ["make_accounts","dry_run","linkedin_enabled","linkedin_external","linkedin_daily_limit","external_daily_limit","delay_min_sec","delay_max_sec","work_hours","skip_optional","reuse_similar_answers","translate_questions"]],
-    ["Answer new questions by itself (from your Skills, CV and earlier answers - never guessed for permits, visa, citizenship, salary, consents)", ["auto_answer","auto_experience","auto_years","auto_text"]],
+    ["Answer new questions by itself (from your Skills, CV and earlier answers - never guessed for permits, visa, citizenship, salary, consents)", ["auto_answer","auto_experience","auto_unclear","auto_years","auto_text"]],
     ["Which jobs to apply to", ["one_per_company","min_match_percent","review_below_percent","skip_no_sponsorship","min_salary_year","skip_old_jobs","blocked_companies","skip_if_text"]],
     ["CV and cover letter", ["tailor_cv","tailor_cover","cover_template"]],
     ["Search", ["discover_every_minutes","search_pause_min_sec","search_pause_max_sec"]],
