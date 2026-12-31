@@ -74,6 +74,12 @@ check("... never a state you do not live in", say("Where are you located?*", "se
 check("a language that is not in the profile", say("Do you speak Portuguese?"), "No")
 check("voluntary statements: what you told before, else \"decline\"", (say("Veteran Status", opts=["I am a veteran", "I am not a protected veteran", "I decline to self-identify"], told=[("Veteran Status *", "I am not a protected veteran")]),
       say("Race", opts=["Asian", "White", "Decline to self-identify"])), ("I am not a protected veteran", "Decline to self-identify"))
+EEO = "* Required We are an equal-opportunity employer. All applicants are considered without attention to race, veteran or disability status."
+check("a question with the employer's statement behind it is read by its own words", say("Race" + EEO, opts=["Not Specified", "Asian", "White"], told=[("Race - long text", "Asian (Not Hispanic or Latino)"), ("Do you have a disability?", "No")]), "Asian")
+rule = lambda q: (answers.decide({"kind": "radio", "label": q, "options": YN, "required": True}, P, SK) or {}).get("patterns")
+check("\"* Required\" behind a question is no part of it", rule("Are you legally authorized to work in the United States?* Required"), answers.NO)
+check("you found the job yourself: nobody referred you", (say("Were you referred to this role by an existing Acme employee?* Required"), say("Were you referred by an employee?", p=dict(P, heard_from="Referral by a friend"))), ("No", None))
+check("terms with one way to go on", (say("TERMS*", "select", ["YES"]), say("Authorization and Waiver*", "select", YN)), ("YES", None))
 check("a conviction is never made up: asked until you told it once", (say("Have you ever been convicted of a felony?"), say("Have you ever been convicted of a felony?", told=[("Do you have a criminal record?", "No")])), (None, "No"))
 check("two different answers of yours: asked", say("Have you ever been convicted of a felony?", told=[("Do you have a criminal record?", "No"), ("Were you ever convicted of an offense?", "Yes")]), None)
 check("advertising by text message is declined", say("Do you agree to receive text messages about your application?"), "No")

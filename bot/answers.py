@@ -272,6 +272,7 @@ def question(label):
     """The question as the rules read it: lower case, without what the site adds to it."""
     q = norm(label)
     q = re.sub(BRACKET_MARK, " ", q)
+    q = re.sub(r"\*\s*required\b(?=\s*($|we are an equal))", " ", q)      # "...?* Required": a mark of the form, no "require" of the question
     q = re.sub(r"[(\[]?\b(?:yes|ja)\s*(?:/|or|oder)\s*(?:no|nein)\b[)\]]?", " ", q)
     while True:
         new = re.sub(END_MARK, "", q)

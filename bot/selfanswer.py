@@ -23,6 +23,7 @@ SAME = [(re.compile(rx, re.I), re.compile(no, re.I)) for rx, no in [
     (r"relatives?\b|family members?|verwandt|related to (any|a|an) ", r"reference"),
     (r"(willing|able|comfortable|ready|bereit).{0,40}(travel|reisen)|(travel|reise)(bereitschaft| requirement)", r"%|percent|how (much|often|many)|passport"),
     (r"security clearance|sicherheitsüberprüfung", r"willing|able to obtain"),
+    (r"essential (job )?(functions|duties)", r"$^"),
     (r"future (open )?(roles?|positions?|openings?)", r"sponsor"),
     (r"driver'?s? licen[cs]e|führerschein", r"$^"),
 ]]
@@ -106,7 +107,7 @@ def _earlier(ql, opts, asked):
     for rx, no in SAME:
         if not rx.search(ql) or no.search(ql):
             continue
-        said = {A.norm(a) for t, a in asked if rx.search(t) and not no.search(t) and not re.match(r"\W*if\b", t, re.I)}
+        said = {A.norm(a) for t, a in asked if rx.search(re.split(r"we are an equal|equal[- ]opportunity", t, flags=re.I)[0]) and not no.search(t) and not re.match(r"\W*if\b", t, re.I)}
         yes, nope = _yes_no(opts)
         if yes:
             kinds = {bool(re.match(r"(yes|ja)\b", s)) for s in said if re.match(r"(yes|ja|no|nein)\b", s)}
@@ -127,15 +128,23 @@ def facts(label, kind, opts, p, skills, cv_text, asked, company=""):
     home = A._names(A.COUNTRIES, p.get("country"))
     abroad = bool(home) and any(home & set(r) for r in A.COUNTRIES)
 
+    # a question with the employer's whole statement behind it ("Race* We are an equal-opportunity employer ... veteran ...")
+    head = re.split(r"\bwe are an equal|\bequal[- ]opportunity|\ball applicants\b", ql)[0].strip() or ql
     if listed:
-        told = _earlier(ql, opts, asked)
+        if len(opts) == 1 and re.fullmatch(r"\W*(terms( (and|&|of) \w+)?|agb|privacy( policy)?|datenschutz\w*)\W*", ql) and re.match(r"\W*(yes|ja|i agree|i accept)\W*$", opts[0], re.I):
+            return opts[0]      # the one way to go on
+        told = _earlier(head, opts, asked)
         if told:
             return told
-        if VOLUNTARY.search(ql):     # a statement nobody has to make
+        if VOLUNTARY.search(head):     # a statement nobody has to make
             rest = [o for o in opts if DECLINE.search(o)]
             return rest[0] if len(rest) == 1 else None
         if re.search(r"text messages?|\bsms\b|whatsapp", ql) and re.search(r"consent|agree|receive|zustimm", ql) and no:
             return no
+    # you say yourself where you found the job: that is no recommendation by somebody who works there
+    if p.get("heard_from") and not re.search(r"refer|friend|colleague|empfehl|freund", str(p["heard_from"]), re.I) \
+            and re.search(r"(were|was|are|have) you (been )?referred|did (an?|any) .{0,30}employee refer|von .{0,40}empfohlen", ql):
+        return pick(False) or ("Nein" if kind == "text" and "empfohlen" in ql else None)
     # the company you apply to: it is not in your CV, so you have not worked there
     if AT_COMPANY.search(ql) and not re.search(KINDS_OF_EMPLOYER, ql) and not re.search(r"\bif\b|\bwenn\b", ql):
         names = A.subject(label)[0] or re.findall(r"\b(?:bei|für|von|at|for|by|of|with|der)\s+(?:der |den |dem |die |the )?([A-ZÄÖÜ][\w&-]+)", label)
