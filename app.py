@@ -227,7 +227,7 @@ def api_reset():
     bad = bad_password(d.get("password") or "")
     if bad:
         return jsonify(ok=False, error=bad), 400
-    db.update_user(u["id"], pass_hash=generate_password_hash(d["password"]), pw_changed=time.time(), reset_hash=None, reset_until=None)
+    db.update_user(u["id"], pass_hash=generate_password_hash(d["password"]), pw_changed=max(time.time(), stamp_of(u) + 1), reset_hash=None, reset_until=None)
     session.clear()
     return jsonify(ok=True)
 
@@ -241,7 +241,7 @@ def api_password():
     bad = bad_password(d.get("password") or "")
     if bad:
         return jsonify(ok=False, error=bad), 400
-    db.update_user(u["id"], pass_hash=generate_password_hash(d["password"]), pw_changed=time.time(), reset_hash=None, reset_until=None)
+    db.update_user(u["id"], pass_hash=generate_password_hash(d["password"]), pw_changed=max(time.time(), stamp_of(u) + 1), reset_hash=None, reset_until=None)
     log_in(db.get_user(user_id=u["id"]))
     return jsonify(ok=True)
 
@@ -412,7 +412,7 @@ def index():
 def api_state():
     uid = session["uid"]
     mine = runner.state["running"] and runner.state["user_id"] == uid
-    counts = {r["status"]: r["n"] for r in db.q("SELECT status, COUNT(*) n FROM jobs GROUP BY status")}
+    counts = {r["status"]: r["n"] for r in db.q("SELECT status, COUNT(*) n FROM jobs WHERE " + SHOWN + " GROUP BY status")}
     pending = db.q("SELECT COUNT(*) n FROM questions WHERE answer IS NULL OR answer=''")[0]["n"]
     profile = config.get("profile")
     files = {k: bool(profile.get(k)) and os.path.exists(db.abs_path(profile.get(k))) for k in ("cv_path", "cover_letter_path", "intro_video_path")}
@@ -422,8 +422,8 @@ def api_state():
         r["place"] = db.place_of(r)
     outcomes = {r["outcome"]: r["n"] for r in db.q("SELECT outcome, COUNT(*) n FROM jobs WHERE status='applied' AND IFNULL(outcome,'')<>'' GROUP BY outcome")}
     waiting = db.q("SELECT COUNT(*) n FROM jobs WHERE status='applied' AND IFNULL(outcome,'')='' AND applied_at IS NOT NULL AND applied_at<?", (followup_before(),))[0]["n"]
-    at_captcha = db.q("SELECT COUNT(*) n FROM jobs WHERE status='needs_you' AND note LIKE ?", (CAPTCHA_NOTE,))[0]["n"]
-    return jsonify(review=db.q("SELECT COUNT(*) n FROM jobs WHERE status='review'")[0]["n"], report=report(), learned=db.learned(12), improvements=db.improvements(40), trend=brain.trend(), brain=brain.stats(), need_groups=need_groups(), by_country=country_counts(), applied_places=place_counts(sent), captcha_jobs=at_captcha, outcomes=outcomes, followup=waiting, running=mine, busy_other=runner.state["running"] and not mine,
+    at_captcha = db.q("SELECT COUNT(*) n FROM jobs WHERE status='needs_you' AND note LIKE ? AND " + SHOWN, (CAPTCHA_NOTE,))[0]["n"]
+    return jsonify(review=db.q("SELECT COUNT(*) n FROM jobs WHERE status='review'")[0]["n"], report=report(), learned=db.learned(12), improvements=db.improvements(40), trend=brain.trend(), brain=brain.stats(), need_groups=need_groups(), by_country=country_counts(), applied_places=place_counts(sent), captcha_jobs=at_captcha, outcomes=outcomes, followup=waiting, queue_cleared=len(cleared_jobs()), hidden=hidden_counts(), running=mine, busy_other=runner.state["running"] and not mine,
                    status=runner.state["status"] if mine else "stopped", counts=counts,
                    target=runner.state["target"] if mine else "all", login_wait=runner.state["login_wait"] if mine else "", code_wait=forms.CODE["want"] if mine else "",
                    pending_questions=pending, files=files, setup_done=bool(db.get_setting("setup_done")),
@@ -446,6 +446,14 @@ NEED_KINDS = [
     ("rejected", r"form was not accepted|did not confirm|error of its own|submit button is disabled|keeps asking", "The site did not accept the form", "The job's note says which field. Correct your answer under Questions or Profile, then Try again."),
     ("noform", r"no application form|could not find the application form|no submit button|no Next/Submit|did not open the company site|too many steps|stuck on", "No form was found on the page", "Try again: newer versions of the bot open more kinds of pages. If it stays, apply yourself."),
 ]
+
+
+HIDEABLE = ("needs_you", "failed", "skipped")
+SHOWN = db.SHOWN
+
+
+def hidden_counts():
+    return {r["status"]: r["n"] for r in db.q("SELECT status, COUNT(*) n FROM jobs WHERE NOT " + SHOWN + " GROUP BY status")}
 
 
 def report():
@@ -511,7 +519,7 @@ def need_kind(note):
 def need_groups():
     """The jobs that wait for the user, counted by the reason."""
     n = {}
-    for r in db.q("SELECT note FROM jobs WHERE status='needs_you'"):
+    for r in db.q("SELECT note FROM jobs WHERE status='needs_you' AND " + SHOWN):
         k = need_kind(r["note"])
         n[k] = n.get(k, 0) + 1
     out = [dict(key=k, title=t, tip=tip, n=n[k]) for k, _, t, tip in NEED_KINDS if n.get(k)]
@@ -526,7 +534,7 @@ def country_counts():
     start = time.mktime(time.strptime(time.strftime("%Y-%m-%d"), "%Y-%m-%d"))
     out = {}
     for r in db.q("SELECT IFNULL(location,'') c, status, COUNT(*) n, SUM(CASE WHEN status='applied' AND applied_at>=? THEN 1 ELSE 0 END) t "
-                  "FROM jobs GROUP BY fold(IFNULL(location,'')), status", (start,)):
+                  "FROM jobs WHERE " + SHOWN + " GROUP BY fold(IFNULL(location,'')), status", (start,)):
         row = out.setdefault(r["c"].casefold(), {"country": r["c"], "applied": 0, "today": 0, "needs_you": 0, "needs_answer": 0, "new": 0, "total": 0})
         row["total"] += r["n"]
         row["today"] += r["t"] or 0
@@ -763,13 +771,15 @@ def jobs_where(args):
     words = (args.get("q") or "").strip()[:200]
     where, vals = [], []
     if st == "captcha":                          # "needs you", and the reason is a captcha
-        where.append("status='needs_you' AND note LIKE ?"); vals.append(CAPTCHA_NOTE)
+        where.append("status='needs_you' AND note LIKE ? AND " + SHOWN); vals.append(CAPTCHA_NOTE)
     elif st == "followup":                       # sent, and no answer for the days you set
         where.append("status='applied' AND IFNULL(outcome,'')='' AND applied_at IS NOT NULL AND applied_at<?"); vals.append(followup_before())
     elif st in OUTCOMES:                         # sent, and this came back
         where.append("status='applied' AND outcome=?"); vals.append(st)
+    elif st == "hidden":                         # cleared off the Dashboard by you
+        where.append("NOT " + SHOWN)
     elif st:
-        where.append("status=?"); vals.append(st)
+        where.append("status=? AND " + SHOWN); vals.append(st)
     for word in words.split()[:8]:               # every word must occur somewhere in the row
         like = "%" + word.casefold().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         cols = ("title", "company", "location", "url", "note", "site", "source")
@@ -982,12 +992,61 @@ def api_requeue():
     if kind == "maybe":   # these may be sent already: never all at once - one by one, after you looked
         return jsonify(ok=False, error="Look at each of these jobs first: they may be sent already."), 400
     if kind and st == "needs_you":   # only the jobs that wait for this one reason
-        ids = [r["id"] for r in db.q("SELECT id, note FROM jobs WHERE status='needs_you'") if need_kind(r["note"]) == kind]
+        ids = [r["id"] for r in db.q("SELECT id, note FROM jobs WHERE status='needs_you' AND " + SHOWN) if need_kind(r["note"]) == kind]
         for i in ids:
             db.x("UPDATE jobs SET status='new', note='re-queued', updated=? WHERE id=?", (time.time(), i))
         return jsonify(ok=True, n=len(ids))
-    db.x("UPDATE jobs SET status='new', note='re-queued', updated=? WHERE status=?", (time.time(), st))
+    db.x("UPDATE jobs SET status='new', note='re-queued', updated=? WHERE status=? AND " + SHOWN, (time.time(), st))
     return jsonify(ok=True)
+
+
+@app.post("/api/jobs/hide")
+def api_jobs_hide():
+    """Clears "need you", "failed" or "skipped" off the Dashboard, or brings them back (back: true). Only hidden: the
+    job stays known, so the bot does not find it again as new, and what the bot learned from it stays."""
+    d = request.get_json(force=True)
+    st, back = d.get("status"), bool(d.get("back"))
+    if st not in HIDEABLE:
+        return jsonify(ok=False), 400
+    n = db.q("SELECT COUNT(*) n FROM jobs WHERE status=? AND IFNULL(hidden,0)=?", (st, int(back)))[0]["n"]
+    db.x("UPDATE jobs SET hidden=? WHERE status=?", (int(not back), st))
+    return jsonify(ok=True, n=n)
+
+
+CLEARED_NOTE = "queue cleared by you"
+
+
+def cleared_jobs():
+    """[(id, old note)] of the last "Clear queue" that are still where it put them (not started again or marked by you)."""
+    old = {int(i): note for i, note in db.get_setting("queue_cleared") or []}
+    still = db.q("SELECT id FROM jobs WHERE status='skipped' AND note=?", (CLEARED_NOTE,)) if old else []
+    return [(r["id"], old[r["id"]]) for r in still if r["id"] in old]
+
+
+@app.post("/api/queue/clear")
+def api_queue_clear():
+    """Every waiting job goes to Skipped, and is not counted there; nothing is sent and nothing is deleted. The old notes are kept for "Put back"."""
+    rows = db.q("SELECT id, note FROM jobs WHERE status='new'")
+    if rows:
+        db.set_setting("queue_cleared", [[r["id"], r["note"]] for r in rows])
+        with db._lock, db.conn() as c:
+            c.executemany("UPDATE jobs SET status='skipped', hidden=1, note=?, updated=? WHERE id=? AND status='new'",
+                          [(CLEARED_NOTE, time.time(), r["id"]) for r in rows])
+        db.log(f"you cleared the queue: {len(rows)} job(s) taken out, nothing was sent for them")
+    return jsonify(ok=True, n=len(rows))
+
+
+@app.post("/api/queue/restore")
+def api_queue_restore():
+    """Takes the last "Clear queue" back."""
+    jobs = cleared_jobs()
+    with db._lock, db.conn() as c:
+        c.executemany("UPDATE jobs SET status='new', hidden=0, note=?, updated=? WHERE id=? AND status='skipped'",
+                      [(note, time.time(), i) for i, note in jobs])
+    db.set_setting("queue_cleared", [])
+    if jobs:
+        db.log(f"you put {len(jobs)} job(s) back in the queue")
+    return jsonify(ok=True, n=len(jobs))
 
 
 # ---------------- questions (answer bank) ----------------

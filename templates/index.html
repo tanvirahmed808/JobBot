@@ -135,6 +135,7 @@
   <section id="tab-home">
     <div id="banners"></div>
     <div class="tiles" id="tiles"></div>
+    <div class="row" id="queueRow"></div>
     <div id="needs"></div>
     <div class="row" id="places"></div>
     <div id="countries"></div>
@@ -206,7 +207,7 @@
         <option value="captcha">Needs you: stopped at a captcha</option>
         <option value="followup">Applied: no answer yet - follow up</option><option value="interview">Applied: interview</option>
         <option value="rejected">Applied: rejected</option><option value="offer">Applied: offer</option>
-        <option value="dry_run">Dry run (filled, not sent)</option><option value="skipped">Skipped</option><option value="failed">Failed</option>
+        <option value="dry_run">Dry run (filled, not sent)</option><option value="skipped">Skipped</option><option value="failed">Failed</option><option value="hidden">Cleared by you</option>
       </select>
       <select id="jobPlace" onchange="loadJobs()" style="width:auto" title="Where the application went"><option value="">All places</option></select>
       <select id="jobCountry" onchange="loadJobs()" style="width:auto" title="The country the job is in"><option value="">All countries</option></select>
@@ -217,6 +218,7 @@
     <div class="row">
       <button onclick="requeue('dry_run')">Re-queue dry-run jobs</button>
       <button onclick="requeue('failed')">Re-queue failed</button>
+      <button onclick="clearQueue()">Clear queue</button>
       <button onclick="location.href = '/export.csv?' + jobQuery()">Download CSV</button>
     </div>
     <div class="row">
@@ -678,6 +680,14 @@ function renderTargets(st) {
     + (st.running ? `<span class="hint" style="margin:0">Running on: ${esc(targetName(st.target))}. Press Stop at the top to choose another.</span>` : "")); }
 async function stopBot() { await api("/api/stop", {}); refresh(); }
 async function addUrls() { const r = await api("/api/jobs/add", { urls: $("urls").value }); $("urlsMsg").textContent = `${r.added} added (${r.seen - r.added} already known)`; $("urls").value = ""; refresh(); }
+async function clearQueue() { const n = ((await api("/api/state")).counts || {}).new || 0; if (!n) return toast("The queue is empty already.");
+  if (!confirm(`Clear the queue? ${n} waiting job(s) of all countries are taken out. Nothing is sent for them and the bot does not take them again. You can put them back afterwards.`)) return;
+  const r = await api("/api/queue/clear", {}); toast((r.n || 0) + " job(s) taken out of the queue."); loadJobs(); refresh(); }
+const HIDE = [["needs_you", "need you"], ["failed", "failed"], ["skipped", "skipped"]];
+async function hideJobs(status, back) { const l = HIDE.find(h => h[0] === status)[1];
+  if (!back && !confirm(`Clear all "${l}" jobs off the Dashboard? They are only hidden: nothing is sent, the bot does not try them again, and "Show ${l} again" brings them back.`)) return;
+  const r = await api("/api/jobs/hide", { status, back: !!back }); toast((r.n || 0) + (back ? " job(s) are shown again." : " job(s) cleared.")); loadJobs(); refresh(); }
+async function restoreQueue() { const r = await api("/api/queue/restore", {}); toast((r.n || 0) + " job(s) are back in the queue."); loadJobs(); refresh(); }
 async function requeue(status) { await api("/api/jobs/requeue", { status }); loadJobs(); toast("Back in the queue. The bot takes them when it runs."); }
 let toastT = 0;
 function toast(text) { const t = $("toast"); t.textContent = text; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 3200); }
@@ -858,6 +868,7 @@ async function refresh() {
   if (cur !== "home") return;
   const c = st.counts, t = (k, l) => `<div class="tile k-${k}${c[k] ? "" : " zero"}" onclick="openJobs('${k}')" title="Show these jobs"><b>${c[k] || 0}</b><span>${l}</span></div>`;
   setHTML($("tiles"), `<div class="tile k-today${st.applied_today ? "" : " zero"}" onclick="openJobs('applied', true)" title="Show these jobs"><b>${st.applied_today}</b><span>applied today</span></div>` + t("applied","applied in total") + t("new","in the queue") + t("needs_answer","waiting for your answer") + t("needs_you","need you") + t("failed","failed") + t("skipped","skipped") + t("dry_run","dry run"));
+  setHTML($("queueRow"), (c.new ? `<button onclick="clearQueue()">Clear queue (${c.new})</button>` : "") + HIDE.filter(([k]) => c[k]).map(([k, l]) => `<button onclick="hideJobs('${k}')">Clear ${l} (${c[k]})</button>`).join("") + (st.queue_cleared ? `<button onclick="restoreQueue()">Put ${st.queue_cleared} cleared job(s) back</button>` : "") + HIDE.filter(([k]) => (st.hidden || {})[k]).map(([k, l]) => `<button class="small" onclick="hideJobs('${k}', true)">Show ${l} again (${st.hidden[k]})</button>`).join(""));
   // why jobs wait for you, reason by reason, with one button to send that kind back to the bot
   const ng = st.need_groups || [];
   setHTML($("needs"), ng.length && (S.run || {}).need_panel !== false ? `<div class="panel"><h2>Why ${c.needs_you || 0} job(s) need you</h2>` + ng.map(g =>

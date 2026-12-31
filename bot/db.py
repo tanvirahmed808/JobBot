@@ -227,6 +227,8 @@ def init():
             c.execute("ALTER TABLE jobs ADD COLUMN score INTEGER")
         if "badge" not in cols:       # what LinkedIn's search list said about the job: 'easy' (Easy Apply) or 'none'
             c.execute("ALTER TABLE jobs ADD COLUMN badge TEXT")
+        if "hidden" not in cols:      # 1 = you cleared it off the Dashboard: the job and its result stay known
+            c.execute("ALTER TABLE jobs ADD COLUMN hidden INTEGER DEFAULT 0")
         if "outcome" not in cols:     # what came back: interview, rejected, offer ('' = nothing yet)
             c.execute("ALTER TABLE jobs ADD COLUMN outcome TEXT DEFAULT ''")
         # An application without its day (sent by the older version) gets the day of its last change.
@@ -284,6 +286,7 @@ def set_job(job_id, status=None, note=None, **fields):
     sets, args = ["updated=?"], [now]
     if status is not None:
         sets.append("status=?"); args.append(status)
+        sets.append("hidden=0")       # a new result is shown again
         if status != "applied":
             sets.append("applied_at=NULL")
         elif not re.search(EARLIER, note or ""):  # the note may start with "on <company site>."
@@ -395,13 +398,16 @@ def learned(limit=30):
 NO_FORM_NOTE = "no application form or Apply button found"
 
 
+SHOWN = "(IFNULL(hidden,0)=0 OR status NOT IN ('needs_you','failed','skipped'))"   # SQL: not cleared off the Dashboard by you
+
+
 def retry_site(site, skip=()):
     """The bot learned how to open the form of a site: how many jobs there wait for you only because no form was
     found (not the ones in "skip": their page is open for you right now). They are NOT put back in the queue by the
     bot - a job that needs you is never retried by itself; "Try again" on the Dashboard does it when you say so."""
     site = host(site) if "/" in (site or "") else (site or "")
     n = 0
-    for j in q("SELECT id, url FROM jobs WHERE status='needs_you' AND (note LIKE ? OR note LIKE ?)",
+    for j in q("SELECT id, url FROM jobs WHERE status='needs_you' AND IFNULL(hidden,0)=0 AND (note LIKE ? OR note LIKE ?)",
                (NO_FORM_NOTE + "%", "could not find the application form%")):
         if host(j["url"]) == site and j["id"] not in skip:
             n += 1   # counted only, never put back by itself: you may have sent one of them by hand meanwhile

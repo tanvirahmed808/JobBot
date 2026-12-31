@@ -247,6 +247,15 @@ can only be looked at: the bot does not start, nothing is saved, no other site i
 "All countries" par click karke ek ya zyada countries tick karein: bot sirf wahin search aur apply karta hai. Baqi countries ki jobs
 queue mein rehti hain. Koi tick na ho to saari countries. Chalte hue bhi badal sakte hain: jo job chal rahi hai us ke baad lagta hai.
 
+## Queue saaf karna
+
+Dashboard par "Clear queue" (Jobs tab mein bhi): intezar karne wali saari jobs hat jati hain aur kahin gini nahi jatin; kuch bheja ya delete nahi hota.
+Bot chal raha ho to jo job us waqt bhar rahi hai woh poori hoti hai, phir nayi jobs ki search. "Put ... back" aakhri saaf ki hui
+jobs wapas queue mein daal deta hai.
+
+"Clear need you", "Clear failed" aur "Clear skipped" un jobs ko Dashboard se chhupa dete hain. Bot unhein dobara try nahi karta aur
+"Show ... again" se wapas aa jati hain. Jobs tab mein filter "Cleared by you" unhein dikhata hai.
+
 ## Remote jobs only (Search & countries)
 
 A tick box: LinkedIn is asked with its own "Remote" filter and the word "remote"; portal searches get the word "remote".
