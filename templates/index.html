@@ -364,7 +364,7 @@ const RUN_LABELS = { dry_run:"Dry run: fill forms but do NOT submit", linkedin_e
   own_model:"Own model: the bot trains a small model of its own on every result, all the time. It takes the jobs most likely to go through first (none is left out) and tries the likeliest Apply button first",
   self_learn:"Learn by itself: when no Apply button is found, the bot tries the other buttons that look like one and remembers, per site, the one that opened the form",
   learn_from_me:"Learn from me: in a tab left open for you the bot notes the button you press and the answers you type (never passwords or codes) and does it itself next time",
-  page_retries:"Tries per job: how often the bot tries one job (page does not load, CV not taken, browser closed) before it moves on to the next (1-5)",
+  page_retries:"Tries per job: how often the bot tries one job (page does not load, CV not taken, browser closed, stuck in the form) before it moves on to the next (1-5). Once Send was pressed it never sends again by itself",
   need_panel:"Dashboard: show \"Why jobs need you\", reason by reason, with Try again",
   show_report:"Dashboard: show \"What works\" (answers by place and by country)",
   mail_button:"Jobs: a \"Write e-mail\" button for companies that only take e-mail applications",

@@ -93,7 +93,7 @@ DEFAULT_RUN = {
     "own_model": True,            # the bot's own small model: trains itself on every result, takes the jobs most likely to go through first and picks the likeliest Apply button
     "self_learn": True,           # no Apply button found by the rules: the bot tries the other buttons that look like one, and remembers per site what worked
     "learn_from_me": True,        # in a tab left open for you: the bot notes the button you press and the answers you type (never passwords), and does it itself next time
-    "page_retries": 3,            # how often the bot tries ONE job (page does not load, CV not taken, browser closed) before it moves on to the next
+    "page_retries": 2,            # how often the bot tries ONE job (page does not load, CV not taken, browser closed, stuck in the form before Send) before it moves on to the next
     "need_panel": True,           # Dashboard: the list "why jobs need you", reason by reason
     "show_report": True,          # Dashboard: the table "what works" (answers by place and by country)
     "mail_button": True,          # Jobs: a "Write e-mail" button for companies that only take e-mail applications

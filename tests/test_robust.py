@@ -51,9 +51,37 @@ real_ats = runner.ats
 db.add_job("https://example.com/job/1", "manual", "Tester")
 job = db.q("SELECT * FROM jobs")[0]
 runner.ats = Boom('Page.goto: net::ERR_INTERNET_DISCONNECTED at https://example.com/job/1\nCall log:\n  - navigating to "x"')
-r1 = runner._apply_one(None, job, config.get("run")); st1 = db.q("SELECT status, note FROM jobs")[0]
-r2 = runner._apply_one(None, job, config.get("run"))
-r3 = runner._apply_one(None, job, config.get("run")); st3 = db.q("SELECT status, note FROM jobs")[0]
+r1 = runner._apply_one(None, job, dict(config.get("run"), page_retries=3)); st1 = db.q("SELECT status, note FROM jobs")[0]
+r2 = runner._apply_one(None, job, dict(config.get("run"), page_retries=3))
+r3 = runner._apply_one(None, job, dict(config.get("run"), page_retries=3)); st3 = db.q("SELECT status, note FROM jobs")[0]
+# ---- stuck in the form: tried twice, then the next job; never twice once Send was pressed ----
+def stuck(reason, n=2):
+    class M:
+        def apply(self, *a): raise runner.forms.NeedsYou(reason)
+    old, runner.ats, runner_li = runner.ats, M(), runner.linkedin.apply
+    runner.linkedin.apply = M().apply
+    runner._tries.clear(); out = []
+    try:
+        for _ in range(3):
+            db.x("UPDATE jobs SET status='new' WHERE id=?", (job["id"],))
+            r = runner._apply_one(None, dict(job, note=""), dict(config.get("run"), page_retries=n))
+            out.append((r, db.q("SELECT status FROM jobs WHERE id=?", (job["id"],))[0]["status"]))
+    finally:
+        runner.ats, runner.linkedin.apply = old, runner_li
+        runner._tries.clear()
+    return out[:2]
+RP = {"delay_min_sec": 25, "delay_max_sec": 70, "search_pause_min_sec": 8, "search_pause_max_sec": 20}
+span = lambda result, now: (min(x := [runner.pause_after(result, now, RP) for _ in range(400)]), max(x))
+sent, not_sent = span(None, "applied"), span("needs_you", "needs_you")
+check("the long pause only after an application that was sent", sent[0] >= 25 and sent[1] > 20 and not_sent[0] >= 8 and not_sent[1] <= 20 and span("again", "new")[1] <= 20 and span(None, "dry_run")[0] >= 25, (sent, not_sent))
+AGAIN, STOP = ("again", "new"), ("needs_you", "needs_you")
+for why, want in [("stuck on an Easy Apply step; empty: City", [AGAIN, STOP]), ("could not set 'Country' - set it yourself", [AGAIN, STOP]), ("form was not accepted: This field is required", [AGAIN, STOP]),
+                  ("Send was clicked but the site did not confirm, so it is probably NOT sent", [STOP, STOP]), ("form was not accepted: no confirmation page", [STOP, STOP]),
+                  ("submit clicked but no confirmation: ", [STOP, STOP]), ("submit button is disabled (missing field or captcha). ", [STOP, STOP]),
+                  ("captcha was not solved in time (form is filled - open the link and finish)", [STOP, STOP]), ("this site needs an account / login - apply yourself", [STOP, STOP])]:
+    got = stuck(why)
+    check(f"tries when it says \"{why[:45]}\"", got == want, got)
+check("one try only when you want that", stuck("stuck on an Easy Apply step", 1) == [STOP, STOP])
 runner._tries.clear(); db.x("UPDATE jobs SET status='new'")
 once = runner._apply_one(None, dict(job, note=""), dict(config.get("run"), page_retries=1))
 once_st = db.q("SELECT status FROM jobs")[0]["status"]

@@ -421,11 +421,11 @@ def _show(page, url, run):
 
 
 def tries_of(run):
-    """Setting "page_retries": how often one job is tried before the bot moves on (1-5, normally 3)."""
+    """Setting "page_retries": how often one job is tried before the bot moves on (1-5, normally 2)."""
     try:
-        return max(1, min(5, int(run.get("page_retries", 3))))
+        return max(1, min(5, int(run.get("page_retries", 2))))
     except (TypeError, ValueError):
-        return 3
+        return 2
 
 
 def apply(page, job, profile, skills, run, status):

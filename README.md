@@ -99,7 +99,7 @@ Job portals tab → "+ Add portal". Search address mein `{keyword}` aur `{locati
 
 - **Watchdog.** A bot that shows no sign of life for 15 minutes gets its own browser window closed and opens a new one;
   if even that does not bring it back, the run is replaced by a fresh one (with "start again by itself" on) or stopped.
-- **No internet / slow site.** A page that does not load is tried again (3 times) and the bot waits for the
+- **No internet / slow site.** A page that does not load is tried again (2 times in all, setting "Tries per job"; the same when it is stuck in the form before Send) and the bot waits for the
   connection; such a job is not counted as failed.
 - **More kinds of company pages.** Buttons like "Apply now!" or "Bewerbungsformular ausfüllen", forms that open by a
   click on the same page, dropdowns without a readable list, closed jobs (404 pages), companies that only take

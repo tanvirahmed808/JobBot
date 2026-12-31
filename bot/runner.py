@@ -494,6 +494,12 @@ def _apply_one(page, job, run):
         db.log(f"QUESTION: {label} - answer in the Questions tab, then it is retried automatically")
         notify.event(run, f"{still} question(s) wait for your answer: {label}")
     except forms.NeedsYou as e:
+        n, tries = _tries.get(job["id"], 0) + 1, real_tries(run)
+        if n < tries and not stop_event.is_set() and may_try_again(str(e)):
+            _tries[job["id"]] = n
+            db.set_job(job["id"], status="new", note=f"try {n} of {tries} did not work ({str(e)[:160]}) - it is tried again")
+            db.log(f"TRYING AGAIN: {label} - try {n} of {tries}: {str(e)[:160]}", "warn")
+            return "again"
         db.set_job(job["id"], status="needs_you", note=str(e))
         db.log(f"NEEDS YOU: {label} - {e}", "warn")
         notify.event(run, f"Needs you: {label} - {e}")
@@ -520,15 +526,41 @@ def _apply_one(page, job, run):
         db.log(traceback.format_exc()[-800:], "debug")
 
 
+def pause_after(result, status_now, run):
+    """Seconds before the next job. The long pause (settings) follows an application that was sent; where nothing went out only
+    a page was opened, so it is the pause between two searches."""
+    low = int(run.get("delay_min_sec", 25))
+    if result == "review" or status_now == "skipped":
+        return random.randint(5, 10)
+    if status_now in ("needs_you", "needs_answer", "failed", "new"):
+        a = max(5, int(run.get("search_pause_min_sec", 8)))
+        a = min(a, max(5, low))
+        return random.randint(a, max(a, int(run.get("search_pause_max_sec", 20))))
+    return random.randint(low, max(low, int(run.get("delay_max_sec", 70))))
+
+
 NET_RX = r"net::ERR_|Timeout \d+ms exceeded|NS_ERROR_|ERR_CONNECTION|ERR_NAME_NOT_RESOLVED"
 _tries = db.PerUser(dict)   # how often a job was started again because of the connection or the browser, in this run
 
 
+# the bot got stuck before anything was sent, and a fresh start can go better
+STUCK_RX = re.compile(r"^(Easy Apply window did not open|stuck on an Easy Apply step|no Next/Submit button|too many Easy Apply steps|LinkedIn rejected an answer|"
+                      r"LinkedIn's Apply button did not open|could not (set|choose|read)\b|the list of |no submit button found|submit button is disabled|"
+                      r"no application form or Apply button found|could not find the application form|form has too many steps|form was not accepted: )", re.I)
+# never again by itself: it may have been sent already (the company would get it twice), or only you can go on
+NOT_AGAIN_RX = re.compile(r"send was clicked|submit clicked|no confirmation|did not confirm|captcha|robot|security code|password|log ?in\b|account|by e-mail|"
+                          r"already applied|no longer|closed|expired|too many (requests|attempts)|limit", re.I)
+
+
+def may_try_again(reason):
+    return bool(STUCK_RX.search(reason)) and not NOT_AGAIN_RX.search(reason)
+
+
 def real_tries(run):
     try:
-        return max(1, min(5, int(run.get("page_retries", 3))))
+        return max(1, min(5, int(run.get("page_retries", 2))))
     except (TypeError, ValueError):
-        return 3
+        return 2
 
 
 def plain_error(text):
@@ -911,9 +943,7 @@ def _session(p):
                 except Exception:
                     pass
             if not stop_event.is_set():
-                wait = random.randint(int(run.get("delay_min_sec", 25)), max(int(run.get("delay_min_sec", 25)), int(run.get("delay_max_sec", 70))))
-                if result == "review" or result is None and db.q("SELECT 1 FROM jobs WHERE id=? AND status='skipped'", (job["id"],)):
-                    wait = random.randint(5, 10)   # nothing was sent (the job was left out): no need for the long pause
+                wait = pause_after(result, db.q("SELECT status FROM jobs WHERE id=?", (job["id"],))[0]["status"], run)
                 status(f"waiting {wait}s before the next application")
                 _sleep(wait)
     finally:

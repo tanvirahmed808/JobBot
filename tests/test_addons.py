@@ -349,15 +349,15 @@ def flaky(page, job, profile, skills, run, status):
 class Wait:
     def wait_for_timeout(self, ms): pass
 old_inner = runner.ats._apply; runner.ats._apply = flaky
-res = runner.ats.apply(Wait(), {"id": 1, "url": "https://x.example.com/j"}, {}, {}, {}, lambda t: None)
+res = runner.ats.apply(Wait(), {"id": 1, "url": "https://x.example.com/j"}, {}, {}, {"page_retries": 3}, lambda t: None)
 calls.clear(); runner.ats._apply = lambda *a: (_ for _ in ()).throw(_forms.UploadStuck("the site did not take your CV"))
 try:
     runner.ats.apply(Wait(), {"id": 1, "url": "https://x.example.com/j"}, {}, {}, {}, lambda t: None); gave_up = ""
 except _forms.NeedsYou as e:
     gave_up = str(e)
 runner.ats._apply = old_inner
-check("the form is opened again when the CV did not arrive; after 3 tries the job waits for you, nothing is sent without the CV",
-      res == ("applied", "ok") and "3 tries" in gave_up, (res, gave_up))
+check("the form is opened again when the CV did not arrive; after 2 tries (or as many as you set) the job waits for you, nothing is sent without the CV",
+      res == ("applied", "ok") and "2 tries" in gave_up, (res, gave_up))
 
 # --- a security code the site e-mails you: asked for on the Dashboard, typed in by the bot
 import threading as _th
