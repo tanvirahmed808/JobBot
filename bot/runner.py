@@ -893,6 +893,7 @@ def learn_from_tabs(run):
 
 
 REOPEN_TIMES = 3   # in one run
+OFFLINE_TIMES = 20  # pages that did not load one after the other, although the connection is there, before the bot gives up
 forms.stop_check = lambda: stop_event.is_set()   # the Stop of the user whose bot is asking
 forms.code_from_mail = lambda site, since: mailbox.find_code(config.get("run"), site, since)   # only with "read_mail" on
 
@@ -1074,14 +1075,25 @@ def _main(user_id, gen=None):
     _me.gen = gen
     _tries.clear()
     try:
-        reopened = 0
+        reopened, offline = 0, 0
         while True:
+            began = time.time()
             try:
                 # a fresh browser driver for every window: one that lost its window is not trusted to open the next
                 with sync_playwright() as p:
                     _session(p)
                 break
             except Exception as e:
+                if re.search(NET_RX, str(e)) and not stop_event.is_set():
+                    # the connection dropped (or the PC slept) outside of a job: wait for it, never stop for it
+                    offline = 1 if time.time() - began > 1800 else offline + 1
+                    if offline <= OFFLINE_TIMES:
+                        db.log(f"A page did not load ({plain_error(e)[:120]}) - the bot waits and goes on by itself", "warn")
+                        _wait_online()
+                        _sleep(min(300, 15 * offline))
+                        if stop_event.is_set():
+                            break
+                        continue
                 # the bot's browser window went away (closed by hand, or Chrome fell over): open it again and go on
                 if ("has been closed" not in str(e) or stop_event.is_set() or reopened >= REOPEN_TIMES
                         or not config.get("run").get("reopen_browser", True)):

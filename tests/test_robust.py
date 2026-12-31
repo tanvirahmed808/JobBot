@@ -54,6 +54,24 @@ runner.ats = Boom('Page.goto: net::ERR_INTERNET_DISCONNECTED at https://example.
 r1 = runner._apply_one(None, job, dict(config.get("run"), page_retries=3)); st1 = db.q("SELECT status, note FROM jobs")[0]
 r2 = runner._apply_one(None, job, dict(config.get("run"), page_retries=3))
 r3 = runner._apply_one(None, job, dict(config.get("run"), page_retries=3)); st3 = db.q("SELECT status, note FROM jobs")[0]
+# ---- the connection drops outside of a job (login check, start of a search): the bot waits and goes on ----
+def whole_run(errors):
+    runs, slept = [], []
+    def session(p):
+        runs.append(1)
+        if len(runs) <= len(errors): raise RuntimeError(errors[len(runs) - 1])
+    keep_ = runner._session, runner._wait_online, runner._sleep, runner.viewer.close
+    runner._session, runner._wait_online, runner._sleep, runner.viewer.close = session, (lambda: slept.append("online")), (lambda sec: slept.append(sec)), (lambda u: None)
+    runner.stop_event.clear(); runner.state["gen"] = runner.stop_event.of(uid).gen = 7
+    try: runner._main(uid, 7)
+    finally:
+        runner._session, runner._wait_online, runner._sleep, runner.viewer.close = keep_
+        if hasattr(runner._me, "gen"): del runner._me.gen
+    return len(runs), slept
+OFF = "Page.goto: net::ERR_INTERNET_DISCONNECTED at https://www.linkedin.com/feed/"
+check("no internet at the login check: the bot goes on when it is back", whole_run([OFF, OFF]) == (3, ["online", 15, "online", 30]))
+check("a site that never answers does not keep it going for ever", whole_run([OFF] * 50)[0] == runner.OFFLINE_TIMES + 1)
+check("another error still ends the run", whole_run(["something else"])[0] == 1)
 # ---- stuck in the form: tried twice, then the next job; never twice once Send was pressed ----
 def stuck(reason, n=2):
     class M:
