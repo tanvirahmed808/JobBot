@@ -115,6 +115,10 @@
   <h1>JobBot</h1>
   <div id="status"><span class="dot" id="dot"></span><span id="statusText">loading…</span></div>
   <select id="startTarget" title="Where should the bot apply?" style="display:none"><option value="all">Apply everywhere</option></select>
+  <details id="startPlaces" style="display:none;position:relative" title="In which countries should the bot search and apply?">
+    <summary style="list-style:none;cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:8px;padding:7px 12px;white-space:nowrap"><span id="startPlacesText">All countries</span> ▾</summary>
+    <div id="startPlacesList" style="position:absolute;left:0;top:calc(100% + 6px);z-index:20;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:8px 12px;min-width:230px;max-height:60vh;overflow:auto"></div>
+  </details>
   <select id="startDays" title="Only jobs that were posted in this time" onchange="saveDays()" style="display:none"></select>
   <label id="startRemoteBox" title="Only look for jobs that can be done from home" style="display:none;align-items:center;gap:5px;white-space:nowrap;cursor:pointer"><input type="checkbox" id="startRemote" style="width:auto" onchange="saveRemote(this.checked)"> Remote only (all countries)</label>
   <label id="startAutoBox" title="A question nobody answered yet is answered from your Skills, your CV and your earlier answers. Permits, visa, citizenship, salary and consents are still asked." style="display:none;align-items:center;gap:5px;white-space:nowrap;cursor:pointer"><input type="checkbox" id="startAuto" style="width:auto" onchange="saveAuto(this.checked)"> Auto answers</label>
@@ -609,6 +613,7 @@ function startLists(st) { const sel = $("startTarget"), ds = $("startDays"); LAS
   if (ds._html !== html) { ds._html = html; ds.innerHTML = html; ds.value = String(hours); }
   else if (document.activeElement !== ds && ds.value !== String(hours)) ds.value = String(hours);
   sel.style.display = ds.style.display = SETUP_DONE && S.search ? "" : "none";
+  startPlaces(st);
   $("startAutoBox").style.display = SETUP_DONE && S.run ? "inline-flex" : "none";
   $("startLimitBox").style.display = SETUP_DONE && S.run ? "inline-flex" : "none";
   if (S.run && document.activeElement !== $("startLimit")) $("startLimit").checked = S.run.limit_external !== false;
@@ -616,6 +621,21 @@ function startLists(st) { const sel = $("startTarget"), ds = $("startDays"); LAS
   if (S.run && document.activeElement !== $("startAuto")) $("startAuto").checked = !!S.run.auto_answer;
   $("startRemoteBox").style.display = SETUP_DONE && S.search ? "inline-flex" : "none";
   if (S.search && document.activeElement !== $("startRemote")) $("startRemote").checked = !!S.search.remote_only; }
+// the countries next to Start: none ticked = all of them
+function startPlaces(st) { const box = $("startPlaces"); box.style.display = SETUP_DONE && S.search && ((S.search.countries || []).length || (S.search.run_countries || []).length) ? "" : "none";
+  if (!S.search) return; const on = S.search.run_countries || [], low = c => String(c).trim().toLowerCase(), has = c => on.some(o => low(o) === low(c));
+  const all = (S.search.countries || []).concat(on.filter(o => !(S.search.countries || []).some(c => low(c) === low(o))));
+  const wait = c => ((st && st.by_country || []).find(r => low(r.country) === low(c)) || {}).new || 0;
+  $("startPlacesText").textContent = !on.length ? "All countries" : on.length <= 2 ? on.join(", ") : on.length + " countries";
+  const row = (attr, checked, text, n) => `<label style="display:flex;align-items:center;gap:8px;padding:4px 0;cursor:pointer;white-space:nowrap"><input type="checkbox" style="width:auto" ${attr} ${checked ? "checked" : ""}> <span style="flex:1">${esc(text)}</span>${n ? `<span class="hint" style="margin:0">${n} waiting</span>` : ""}</label>`;
+  setHTML($("startPlacesList"), row('data-all="1" onchange="savePlaces(true)"', !on.length, "All countries", 0) + all.map(c => row(`data-c="${esc(c)}" onchange="savePlaces()"`, has(c), c, wait(c))).join("")
+    + `<p class="hint" style="margin:6px 0 0;white-space:normal">Search and apply only in the ticked countries. The list itself is on the tab Search & countries.</p>`); }
+async function savePlaces(all) { if (!S.search) return; const picked = all ? [] : [...document.querySelectorAll("#startPlacesList input[data-c]:checked")].map(i => i.dataset.c);
+  const r = await api("/api/settings", { search: { run_countries: picked } });
+  if (r && r.ok === false) { toast(r.error || "Could not save."); return; }
+  S.search.run_countries = picked; $("startPlacesList")._html = null; startPlaces(LAST_STATE);
+  toast(picked.length ? "The bot searches and applies only in: " + picked.join(", ") : "All countries again."); }
+document.addEventListener("click", e => { const d = $("startPlaces"); if (d && d.open && !d.contains(e.target)) d.open = false; });
 async function saveLimit(on) { if (!S.run) return; const r = await api("/api/settings", { run: { limit_external: !!on } });
   if (r && r.ok === false) { toast(r.error || "Could not save."); return; }
   S.run.limit_external = !!on; const box = document.querySelector('#run [data-k="limit_external"]'); if (box) box.checked = !!on;

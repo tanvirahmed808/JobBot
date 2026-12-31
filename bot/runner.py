@@ -432,6 +432,10 @@ def _next_job(run, target="all", search=None):
     if search is not None:
         fresh = " AND (source='manual' OR IFNULL(note,'')<>'' OR created>=?)"
         since = (time.time() - discover.hours_of(search) * 3600,)
+        only = config.chosen_countries(search)
+        if only:    # jobs of the other countries wait; links you added yourself have no country and always go
+            fresh += f" AND (source='manual' OR fold(IFNULL(location,'')) IN ({','.join('?' * len(only))}))"
+            since += tuple(c.casefold() for c in only)
     # a run on one target only takes jobs of that target; choosing LinkedIn as the target switches it on for this run
     li_on = run.get("linkedin_enabled") if target == "all" else target == "linkedin"
     easy_ok, ext_ok = day_left(run)
@@ -906,12 +910,21 @@ def _session(p):
             pass
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         _open_dashboard(ctx, run)
-        last_discover, li_ready, parked, logged_in = 0, False, [], set()
+        last_discover, li_ready, parked, logged_in, places = 0, False, [], set(), None
         if state["target"] != "all":
             db.log(f"this run works on one target only: {state['target'].replace('portal:', '')}")
         while not stop_event.is_set():
             target = state["target"]  # read every round: a portal renamed in the settings keeps its run
             run, search = config.get("run"), config.get("search")
+            only = config.chosen_countries(search)
+            if only:
+                search = dict(search, countries=only)
+            if only != places:      # the choice next to Start: also while the bot runs, and the new ones are searched without waiting
+                if places is not None or only:
+                    db.log("countries: " + (", ".join(only) + " only - jobs of other countries stay in the queue" if only else "all"))
+                if places is not None:
+                    last_discover = 0
+                places = only
             learn_from_tabs(run)   # before tabs are closed: what you did in them
             if run.get("own_model", True):
                 try:

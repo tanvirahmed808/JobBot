@@ -36,6 +36,7 @@ DEFAULT_SKILLS = {}
 DEFAULT_SEARCH = {
     "keywords": [],
     "countries": [],
+    "run_countries": [],           # chosen next to Start: search and apply only there. Empty = all countries of the list above
     "posted_within_days": 7,
     "posted_within_hours": 0,      # the time chosen next to Start, in hours (0 = the days above count)
     # a job title must NOT match this (words separated by |, case-insensitive)
@@ -198,6 +199,12 @@ def _country_key(name):
         if low in names:
             return names[0]
     return low
+
+
+def chosen_countries(search):
+    """The countries picked next to Start, or [] = all of them."""
+    got = (search or {}).get("run_countries") or []
+    return [str(c).strip() for c in got if str(c).strip()] if isinstance(got, list) else []
 
 
 def country_of(place):

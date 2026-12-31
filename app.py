@@ -560,6 +560,9 @@ def api_settings_save():
                     pass
             v = {**old, **v}
         if k == "search":
+            picked = v.get("run_countries") or []
+            if not isinstance(picked, list) or not all(isinstance(c, str) for c in picked):
+                return jsonify(ok=False, error="run_countries: not a list of countries"), 400
             for key in ("exclude_title", "include_title"):
                 try:
                     re.compile(v.get(key) or "")

@@ -242,6 +242,11 @@ every empty box and tries once more; if it still stays, the job's note says whic
 label "Demo data" on every page. It has its own folder `data_demo/` (made new at every start) and never opens `data/`. It
 can only be looked at: the bot does not start, nothing is saved, no other site is opened. It can run next to the real one.
 
+## Country chunna (Start ke paas)
+
+"All countries" par click karke ek ya zyada countries tick karein: bot sirf wahin search aur apply karta hai. Baqi countries ki jobs
+queue mein rehti hain. Koi tick na ho to saari countries. Chalte hue bhi badal sakte hain: jo job chal rahi hai us ke baad lagta hai.
+
 ## Remote jobs only (Search & countries)
 
 A tick box: LinkedIn is asked with its own "Remote" filter and the word "remote"; portal searches get the word "remote".
