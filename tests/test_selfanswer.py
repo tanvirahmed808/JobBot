@@ -80,6 +80,20 @@ rule = lambda q: (answers.decide({"kind": "radio", "label": q, "options": YN, "r
 check("\"* Required\" behind a question is no part of it", rule("Are you legally authorized to work in the United States?* Required"), answers.NO)
 check("you found the job yourself: nobody referred you", (say("Were you referred to this role by an existing Acme employee?* Required"), say("Were you referred by an employee?", p=dict(P, heard_from="Referral by a friend"))), ("No", None))
 check("terms with one way to go on", (say("TERMS*", "select", ["YES"]), say("Authorization and Waiver*", "select", YN)), ("YES", None))
+UK = ["I confirm that I am eligible to live and work in the United Kingdom", "I am not currently eligible to live or work in the United Kingdom"]
+WU = "Work eligibility You need to indicate if you are eligible to apply for this vacancy located in the United Kingdom"
+check("eligible in another country: only from the profile", (say(WU, opts=UK), say(WU, opts=UK, p={"country": "Pakistan"}), say(WU.replace("the United Kingdom", "Pakistan"), opts=UK)), (UK[1], None, None))
+AG = ["I agree", "No, I do not agree"]
+KEEP = "Please confirm your consent for us to retain your data for up to 24 months."
+check("keeping your data: asked once, then your answer", (say(KEEP, opts=AG), say(KEEP, opts=AG, told=[("May we retain your data for 12 months?", "Yes")]), say(KEEP, opts=AG, told=[("May we retain your data for 12 months?", "I do not agree")])), (None, AG[0], AG[1]))
+KNOW = "Do you know anyone or are you related to anyone who works at Acme?*"
+check("knowing somebody there: asked once, then your answer", (say(KNOW, "text"), say(KNOW, "text", told=[("Do you know anyone who works at Beta?", "No")])), (None, "No"))
+SMS = ["Yes - I consent to receiving SMS text messages", "No - I do not consent to receiving SMS text messages"]
+check("messages on your phone: no", say("SMS", opts=SMS), SMS[1])
+check("a clearance you never told: no; one you told: yes", (say("Do you hold Active SC Clearance"), say("Do you hold Active SC Clearance", told=[("Do you have a security clearance?", "Yes")]), say("Are you willing to obtain SC clearance?")), ("No", "Yes", lambda x: 1)[:2] + (say("Are you willing to obtain SC clearance?"),))
+check("the province of your city, no made-up one", (say("State Select a state", "text"), say("Administrative Area", "text"), say("State", "text", p=dict(P, city="Smalltown")), say("County", "text")), ("Punjab", "Punjab", None, None))
+check("portfolio: your GitHub when there is no website", (say("Please provide a link to your portfolio.*", "textarea", p=dict(P, github="https://github.com/x")), say("Portfolio password or link", "text", p=dict(P, github="https://github.com/x"))), ("https://github.com/x", None))
+check("how you used AI, after a yes: from the CV", say("If yes, how have you used AI in your role before?", "textarea"), lambda v: v and "AI-assisted" in v)
 check("a conviction is never made up: asked until you told it once", (say("Have you ever been convicted of a felony?"), say("Have you ever been convicted of a felony?", told=[("Do you have a criminal record?", "No")])), (None, "No"))
 check("two different answers of yours: asked", say("Have you ever been convicted of a felony?", told=[("Do you have a criminal record?", "No"), ("Were you ever convicted of an offense?", "Yes")]), None)
 check("advertising by text message is declined", say("Do you agree to receive text messages about your application?"), "No")

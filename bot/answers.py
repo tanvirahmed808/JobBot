@@ -249,7 +249,7 @@ POOL = (r"talent[ -]?pool|bewerberpool|kandidatenpool|"
 CONTACT = (r"newsletter|"
            rf"^(?=.*\b(?:{KEEP})\b).*(marketing|whatsapp|\bsms\b|text messages?)|"
            r"(marketing|whatsapp|\bsms\b|text messages?).{0,60}(communications?|messages|e-?mails|updates|zwecke|purposes|einwillig\w*|consent)")
-HEARD = (r"(how|where) did you (first )?(hear|find out|learn) (about|of) (us|this|the (job|position|role|vacancy|opening|opportunity|company)|our)|"
+HEARD = (r"(how|where) did you (first )?(hear|find out|learn)(?: \([^)]*\))? (about|of) (us|this|the (job|position|role|vacancy|opening|opportunity|company)|our)|"
          r"how did you (find|discover|come across) (us|this|our)|"
          r"(how|where) did you (first )?hear (about|of)|how did you become aware|aufmerksam geworden|"
          r"wie (haben sie|hast du) von (uns|der|dieser)|wie (sind sie|bist du) auf uns|woher kennen sie uns")
@@ -1149,7 +1149,7 @@ def default_answer(label, kind, labels, run, profile=None, skills=None, cv_text=
             return own
     own = _default(label, kind, labels, run, p, skills, cv_text, asked)
     if own is None and full and str(run.get("auto_experience") or "cv").lower() == "cv" and not ASK_ALWAYS.search(WORK_WORDS.sub(" ", question(label))) \
-            and not FOLLOW_UP.search(question(label)):
+            and (not FOLLOW_UP.search(question(label)) or (kind == "textarea" and re.search(r"how (have|did|do) you", question(label)))):
         own = selfanswer.work(label, kind, opts, p, skills, cv_text, asked)
     return own
 

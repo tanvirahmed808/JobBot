@@ -22,8 +22,10 @@ SAME = [(re.compile(rx, re.I), re.compile(no, re.I)) for rx, no in [
     (r"background (and credit )?(check|screen|investigation)|criminal check", r"$^"),
     (r"relatives?\b|family members?|verwandt|related to (any|a|an) ", r"reference"),
     (r"(willing|able|comfortable|ready|bereit).{0,40}(travel|reisen)|(travel|reise)(bereitschaft| requirement)", r"%|percent|how (much|often|many)|passport"),
-    (r"security clearance|sicherheitsüberprüfung", r"willing|able to obtain"),
+    (r"\b(security|sc|dv) clearance|sicherheitsüberprüfung", r"willing|able to obtain"),
     (r"essential (job )?(functions|duties)", r"$^"),
+    (r"\b(retain|store|keep|aufbewahr\w*|speicher\w*)\b.{0,50}\b(data|cv|resume|details|application|daten)\b", r"$^"),
+    (r"know any(one|body)\b.{0,60}\b(works?|employed|working)\b", r"$^"),
     (r"future (open )?(roles?|positions?|openings?)", r"sponsor"),
     (r"driver'?s? licen[cs]e|führerschein", r"$^"),
 ]]
@@ -109,8 +111,11 @@ def _earlier(ql, opts, asked):
             continue
         said = {A.norm(a) for t, a in asked if rx.search(re.split(r"we are an equal|equal[- ]opportunity", t, flags=re.I)[0]) and not no.search(t) and not re.match(r"\W*if\b", t, re.I)}
         yes, nope = _yes_no(opts)
+        agree = [o for o in opts if re.match(r"\W*i (agree|consent|accept)\b", o, re.I)]
+        if not yes and len(opts) == 2 and len(agree) == 1:
+            yes, nope = agree[0], next(o for o in opts if o != agree[0])
         if yes:
-            kinds = {bool(re.match(r"(yes|ja)\b", s)) for s in said if re.match(r"(yes|ja|no|nein)\b", s)}
+            kinds = {bool(re.match(r"(yes|ja|i (agree|consent|accept))\b", s)) for s in said if re.match(r"(yes|ja|no|nein|i (do not |don't )?(agree|consent|accept))\b", s)}
             return (yes if kinds.pop() else nope) if len(kinds) == 1 else None
         hits = set()
         for s in said:
@@ -139,8 +144,16 @@ def facts(label, kind, opts, p, skills, cv_text, asked, company=""):
         if VOLUNTARY.search(head):     # a statement nobody has to make
             rest = [o for o in opts if DECLINE.search(o)]
             return rest[0] if len(rest) == 1 else None
-        if re.search(r"text messages?|\bsms\b|whatsapp", ql) and re.search(r"consent|agree|receive|zustimm", ql) and no:
+        if re.search(r"text messages?|\bsms\b|whatsapp", ql) and re.search(r"consent|agree|receive|zustimm", (ql + " " + " ".join(opts)).lower()) and no:
             return no
+        # a security clearance is something you would have told
+        if re.search(r"\b(hold|have|possess)\b.{0,30}\b(sc|dv|security|secret|ts/sci)\b.{0,12}\bclear(ance|ed)\b", ql) and no and not re.search(r"clearance|sc cleared", (cv_text or "").lower()) \
+                and len(cv_text or "") > 300 and not re.search(r"\b(willing|able|eligible|obtain)\b", ql):
+            return no
+    elif kind in ("text", "textarea") and re.search(A.YESNO_Q, ql) and (not re.search(A.OPEN_Q, ql) or re.match(r"do you know any(one|body)\b", ql)):
+        told = _earlier(head, [_written(ql, True), _written(ql, False)], asked)
+        if told and (told in ("No", "Nein") or not re.search(r"\bif (yes|so)\b|\bwenn ja\b", ql)):
+            return told
     # you say yourself where you found the job: that is no recommendation by somebody who works there
     if p.get("heard_from") and not re.search(r"refer|friend|colleague|empfehl|freund", str(p["heard_from"]), re.I) \
             and re.search(r"(were|was|are|have) you (been )?referred|did (an?|any) .{0,30}employee refer|von .{0,40}empfohlen", ql):
@@ -159,6 +172,11 @@ def facts(label, kind, opts, p, skills, cv_text, asked, company=""):
                     or re.search(r"\b(have|hold|haben|besitz\w*)\b.{0,40}(residence permit|aufenthaltstitel|aufenthaltserlaubnis|green card)", ql) \
                     or (re.search(r"citizen|green card|permanent resident|h-?1b", ql) and re.search(US + "|h-?1b|green card", ql) and not re.search(r"\bor\b.{0,40}(authori|visa|eligible)", ql)):
                 return pick(False)
+    if known and listed and len(opts) == 2 and not p.get("eu_citizen") and re.search(r"work eligibility|eligible to (apply|work|live)", ql):
+        other = any(re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", ql) for r in A.COUNTRIES if not home & set(r) for n in r)
+        nay = [o for o in opts if re.search(r"\b(not|no)\b.{0,20}\beligible", o, re.I)]
+        if other and len(nay) == 1 and not any(re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", ql) for n in home):
+            return nay[0]
     if abroad and listed and re.search(r"where (are|do) you (currently )?(based|located|live|reside)|current (location|country)|current_country|aktueller wohnort|wohnsitzland|country of residence", ql):
         for want in (home, {str(p.get("city") or "~").lower()}):
             hit = [o for o in opts if any(re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", o.lower()) for n in want)]
@@ -178,6 +196,11 @@ def facts(label, kind, opts, p, skills, cv_text, asked, company=""):
             return pick(False)
     if kind in ("text", "textarea"):
         bare = ql.strip(" ?:*.")
+        area = PROVINCE.get(str(p.get("city") or "").strip().lower()) if "pakistan" in home else None
+        if area and re.fullmatch(r"(state|province|region|administrative area|state ?/ ?province|bundesland)( select a (state|province))?", bare):
+            return area
+        if p.get("github") and not p.get("website") and re.search(r"\bportfolio\b", ql) and re.search(r"link|url", ql) and not re.search(r"password|video|design|behance|dribbble", ql):
+            return p["github"]      # your public work
         if p.get("languages") and re.fullmatch(r"(sprachen|languages?|language skills|sprachkenntnisse|which languages do you speak|welche sprachen (sprechen sie|sprichst du))", bare):
             return ", ".join(f"{n.capitalize()} ({l})" for n, l in p["languages"].items())
         if p.get("degree") and re.fullmatch(r"(höchster (bildungs)?abschluss|highest (degree|level of education|education( level)?)( obtained)?|degree|abschluss|education)", bare):
@@ -223,6 +246,9 @@ def facts(label, kind, opts, p, skills, cv_text, asked, company=""):
     return None
 
 
+# the province a city lies in (Pakistan)
+PROVINCE = dict([(c, "Punjab") for c in ("lahore", "faisalabad", "rawalpindi", "multan", "gujranwala", "sialkot", "bahawalpur", "sargodha")]
+                + [(c, "Sindh") for c in ("karachi", "hyderabad", "sukkur")] + [("peshawar", "Khyber Pakhtunkhwa"), ("quetta", "Balochistan"), ("islamabad", "Islamabad Capital Territory")])
 CODES = {"pakistan": "92", "germany": "49", "india": "91", "austria": "43", "switzerland": "41", "netherlands": "31", "united kingdom": "44", "united states": "1",
          "united arab emirates": "971", "saudi arabia": "966", "bangladesh": "880", "poland": "48", "france": "33", "spain": "34", "italy": "39", "turkey": "90", "egypt": "20"}
 
