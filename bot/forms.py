@@ -210,6 +210,10 @@ class NeedAnswers(Exception):
         super().__init__(f"{len(qids)} question(s) need your answer")
 
 
+class SiteClosed(Exception):
+    """Another job on this site stopped at its login or robot check a short time ago: this one is not opened at all."""
+
+
 class NeedsYou(Exception):
     pass
 

@@ -47,7 +47,16 @@ def _login_page(page):
     try:
         return bool(page.evaluate("""() => { const shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
             const pw = [...document.querySelectorAll('input[type=password]')].filter(shown);
-            if (!pw.length) return false;
+            if (!pw.length) {
+                // a login in two steps asks for the e-mail alone first ("Sign in - Email - Continue"): not an application form either
+                const all = [...document.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button]), textarea, select')].filter(shown);
+                if (!all.length || all.length > 2 || document.querySelector('input[type=file]')) return false;
+                if (!all.some(e => e.type === 'email' || /e-?mail|user/i.test([e.name, e.id, e.placeholder, e.autocomplete, e.getAttribute('aria-label') || '', e.labels && e.labels[0] ? e.labels[0].innerText : ''].join(' ')))) return false;
+                const LOGIN = /^(sign ?in|log ?in|login|anmelden|einloggen|se connecter|connexion|welcome back)\\b.{0,40}$/i;
+                const said = [...document.querySelectorAll('h1, h2, h3, h4, legend, button, input[type=submit], [role=heading]')].filter(shown).map(e => (e.innerText || e.value || '').trim());
+                const apply = said.some(t => /^(submit|send)\\b|application|bewerbung (ab)?senden|^bewerben$|^apply\\b/i.test(t));
+                return !apply && (/[\\/.](login|signin|sign-in|log-in|sso|auth)([\\/?#.]|$)/i.test(location.href.split('?')[0]) || said.some(t => LOGIN.test(t)));
+            }
             const box = pw[0].closest('form') || document;
             return !box.querySelector('input[type=file]') && [...box.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]), textarea, select')].filter(shown).length <= 7; }"""))
     except Exception:
@@ -431,6 +440,11 @@ def tries_of(run):
 def apply(page, job, profile, skills, run, status):
     """The application, started again from the job's page when the site's file server did not take the CV
     (a connection that drops). Nothing has been sent at that point."""
+    asked = str(job.get("note") or "").strip()      # sent back by you, or answered: always opened
+    make = bool(run.get("make_accounts")) and not run.get("dry_run")
+    wall = None if asked or job.get("source") == "manual" else db.wall(job["url"], job["id"], make)
+    if wall:
+        raise forms.SiteClosed(f"{wall[1][:200]} ({db.NOT_OPENED}{wall[0]})", wall[0])
     tries = tries_of(run)
     for attempt in range(tries):
         try:
@@ -488,6 +502,7 @@ def _apply(page, job, profile, skills, run, status):
 
     state, notes, opened = {}, [], 0
     learn, looked, entered, hopped, waited, pressed = run.get("self_learn", True), set(), 0, set(), False, None
+    same = {}   # how often the same page with the same fields came up
     sent_once, sent_labels = False, set()   # Send was clicked already: after that the bot never starts the application a second time
     for step in range(12):
         if make and entered < 3 and _login_page(page):
@@ -593,6 +608,11 @@ def _apply(page, job, profile, skills, run, status):
             forms.dismiss_cookies(page)
             continue
 
+        sig = (page.url.split("#")[0], tuple(sorted(f.get("label") or "" for f in fields)))
+        same[sig] = same.get(sig, 0) + 1
+        if same[sig] > 2:
+            # the button was pressed twice and the same page is still there: pressing it ten times more only annoys the site
+            raise NeedsYou("stuck on the same page: its button was pressed twice and the form did not go on - look at the open tab. " + page.evaluate(ERRORS_JS)[:160])
         status(f"filling form (step {step + 1})")
         notes += forms.fill(page, job["id"], profile, skills, state=state)
         page.wait_for_timeout(1200)

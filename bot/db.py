@@ -659,6 +659,29 @@ def reask(text, kind, options, job_id):
     return r[0]["id"]
 
 
+NO_ACCOUNT_RX = r"this site needs an account / login - apply yourself|apply link goes to a site that needs an account|site asks for a login / password"   # "Make accounts for me" was off
+WALL_RX = NO_ACCOUNT_RX + (r"|robot check|no way to make one|shows the login again|did not take the (login|sign-up)|sign-up form could not be read|at the (login / )?sign-up|"
+                           r"says there is an account|to confirm the address|did not come to an end|no Log ?in|nobody typed it in time - type it in the open tab|after your e-mail")
+NOT_OPENED = "not opened: the same as job #"
+
+
+def wall(site, job_id, make=False, hours=24):
+    """Did the last job the bot opened on this site stop at its login or robot check, within that time? Then (its id, its note), else None.
+    make: the bot may make accounts now, so a stop from before that does not count."""
+    site = host(site)
+    if not site or site.endswith("linkedin.com"):
+        return None
+    for r in q("SELECT id, url, note, site, status FROM jobs WHERE status IN ('needs_you','applied','failed') AND id<>? AND updated>? ORDER BY updated DESC", (job_id, time.time() - hours * 3600)):
+        note = r["note"] or ""
+        m = re.search(r"company site: (https?://\S+)", note)
+        if NOT_OPENED in note or site not in (host(m.group(1) if m else r["url"]), r["site"] or ""):
+            continue
+        if r["status"] != "needs_you" or not re.search(WALL_RX, note, re.I) or (make and re.search(NO_ACCOUNT_RX, note, re.I)):
+            return None
+        return r["id"], re.sub(r" - company site: .*", "", note)
+    return None
+
+
 OPEN_Q = "(answer IS NULL OR answer='') AND IFNULL(cancelled,0)=0"   # SQL: a question that waits for your answer
 Q_CANCELLED = "you cancelled a question of its form"
 

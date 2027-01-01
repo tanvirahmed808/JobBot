@@ -258,6 +258,11 @@ Form mein aisi cheez ho jo sirf aap kar sakte hain (file jo bot ke paas nahi, pa
 bharta hai, kuch bhejta nahi, tab khula chhorta hai aur agli job par jata hai. Stop dabane par bot ka browser aur ye tabs band ho jate hain;
 "Finish it myself" bhare hue jawab phir bhi dikhata hai.
 
+## Ek site, ek dafa
+
+Kisi site par login ya robot check aaye to 24 ghante tak us site ki baqi jobs nahi kholi jatin: wo "need you" mein link ke saath aa jati
+hain, magar wahi login page baar baar nahi khulta. "retry" dabane se zaroor khulti hai. Ek hi page par button do dafa se zyada nahi dabaya jata.
+
 ## Public job lists (LinkedIn ke baghair)
 
 Do naye portals ("Job portals" tab): "Arbeitnow" aur "Company job lists". Ye wo lists hain jo sites khud programs ke liye deti hain

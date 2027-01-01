@@ -264,6 +264,8 @@ def _apply_external(page, job, url, profile, skills, run, status):
     status(f"this LinkedIn job is applied to on the company site: {host}")
     try:
         result, note = ats.apply(page, dict(job, url=url), profile, skills, run, status)
+    except forms.SiteClosed as e:
+        raise forms.SiteClosed(f"{e.args[0]} - company site: {url}", *e.args[1:]) from None
     except NeedsYou as e:
         raise NeedsYou(f"{e} - company site: {url[:300]}") from None
     return result, f"on {host}. {note}".strip()[:600]

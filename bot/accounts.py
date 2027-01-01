@@ -208,7 +208,7 @@ def enter(page, profile, run, status=lambda t: None):
     email = (profile.get("email") or "").strip()
     if not email:
         raise NeedsYou("this site needs an account - the profile has no e-mail address to make one with")
-    began, made, inside = time.time(), False, False
+    began, made, inside, mailed = time.time(), False, False, 0
     for step in range(7):
         if not forms.wait_captcha(page, run.get("captcha_wait_minutes", 3), status):
             raise NeedsYou("a captcha came up at the login / sign-up and was not solved in time - solve it in the open tab")
@@ -230,6 +230,9 @@ def enter(page, profile, run, status=lambda t: None):
             page.wait_for_timeout(3000)
             continue
         if info["kind"] == "email":
+            mailed += 1
+            if mailed > 2:   # the same step again: pressing on would only lock you out ("try again in a few minutes")
+                raise NeedsYou(f"{where} needs an account / login and does not go on after your e-mail address ({re.sub(chr(10), ' ', _said(page))[:100].strip()}) - log in or sign up yourself in the open tab")
             _type(page, info["email"], acct["email"] if acct else email)
             _click(page, info["button"])
             page.wait_for_timeout(3000)

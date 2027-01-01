@@ -520,6 +520,11 @@ def _apply_one(page, job, run):
         db.log(f"SKIPPED: {label} - {e}")
         if getattr(e, "unopened", False):
             return "twin"
+    except forms.SiteClosed as e:
+        # the same site stopped the bot a short time ago: on your list with its link, but no further tab with the same login
+        db.set_job(job["id"], status="needs_you", note=e.args[0])
+        db.log(f"NOT OPENED: {label} - its site stopped the bot at job #{e.args[1]} already, no second tab: {e.args[0]}", "warn")
+        return "closed"
     except forms.NeedAnswers as e:
         gone = db.cancelled(e.qids)
         if gone:   # you do not want to be asked this: the form is filled as far as it goes and stays open for you
@@ -636,7 +641,7 @@ def pause_after(result, status_now, source, run):
     low = int(run.get("delay_min_sec", 25))
     if source.startswith("linkedin") and slowly(run):
         return random.randint(max(low, SLOW_PAUSE[0]), max(low, SLOW_PAUSE[1], int(run.get("delay_max_sec", 70))))
-    if result == "twin":
+    if result in ("twin", "closed"):
         return 1      # no page was opened at all
     if result == "review" or status_now == "skipped":
         return random.randint(5, 10)
