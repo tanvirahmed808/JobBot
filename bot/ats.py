@@ -466,6 +466,13 @@ def _apply(page, job, profile, skills, run, status):
     page.goto(url, wait_until="domcontentloaded", timeout=45000)
     page.wait_for_timeout(3000)
     forms.dismiss_cookies(page)
+    there, system = normalize(page.url)
+    if system in ("personio", "recruitee", "teamtailor") and kind == "generic" and there.split("?")[0] != page.url.split("?")[0]:
+        # the link of another site led to a job page of a system the bot knows: straight to its form
+        url, kind = there, system
+        page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        page.wait_for_timeout(3000)
+        forms.dismiss_cookies(page)
     if not job.get("title"):
         try:
             db.set_job(job["id"], title=(page.title() or "")[:200])

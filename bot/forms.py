@@ -23,8 +23,14 @@ EXTRACT_JS = r"""
     if (!t && e.parentElement) t = txt(e.parentElement);
     return (t || e.value || '').slice(0, 200);
   };
+  // the text of a label without the hidden text of its icon ("SVGs not supported by this browser.")
+  const plain = l => { if (!l.querySelector('svg')) return txt(l); const c = l.cloneNode(true); c.querySelectorAll('svg').forEach(s => s.remove()); return txt(c); };
   const labelOf = e => {
     let t = '';
+    if (e.id && (e.type || '').toLowerCase() === 'file') {   // an upload button often has several labels: the one that says what the file is
+      const ls = [...document.querySelectorAll('label[for="' + CSS.escape(e.id) + '"]')];
+      if (ls.some(l => l.querySelector('svg')) && !ls.some(l => !l.querySelector('svg') && !l.matches('[role=button]') && txt(l))) t = byIds(e.getAttribute('aria-labelledby')) || ls.map(plain).find(Boolean) || ''; }
+    if (t) return t.slice(0, 400);
     if (e.id) { const l = document.querySelector('label[for="' + CSS.escape(e.id) + '"]'); if (l) t = txt(l); }
     if (!t) t = byIds(e.getAttribute('aria-labelledby'));
     if (!t) t = e.getAttribute('aria-label') || '';

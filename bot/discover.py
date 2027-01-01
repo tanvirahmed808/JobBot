@@ -3,7 +3,7 @@ import base64
 import re
 import urllib.parse as up
 
-from . import db
+from . import db, feeds
 
 
 def expand(href):
@@ -105,6 +105,28 @@ def run(page, portals, search, status, stop):
     inc, exc = search.get("include_title") or "", search.get("exclude_title") or ""
     for portal in portals:
         if not portal.get("enabled"):
+            continue
+        if (portal.get("search_url") or "").startswith("feed:"):
+            # a list made for programs: read at once for all words and countries, no page is opened
+            key = portal["search_url"][5:].strip().lower()
+            if stop.is_set():
+                return added
+            found = queue.left.pop("feed:" + key, None) if queue else None
+            if found is None:
+                status(f"{portal['name']}: reading")
+                try:
+                    found = feeds.find(key, search, hours_of(search), status, stop)
+                except Exception as e:
+                    db.log(f"{portal['name']} failed: {str(e)[:120]}", "warn")
+                    continue
+            for i, j in enumerate(found):
+                if queue and queue.full("portals", queue.at("portals")):
+                    queue.left["feed:" + key] = found[i:]      # the rest comes first the next time, without reading it again
+                    return added
+                if db.add_job(j["url"], "portal:" + portal["name"], j["title"], j["company"], j["country"]):
+                    added += 1
+            if queue:
+                queue.left["feed:" + key] = []                 # read to its end in this round
             continue
         try:
             rx = re.compile(portal["link_regex"], re.I)

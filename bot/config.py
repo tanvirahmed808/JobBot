@@ -116,7 +116,12 @@ DEFAULT_RUN = {
 
 # Job portals / web searches used to DISCOVER job links. Add your own here.
 # {keyword} and {location} are replaced. link_regex decides which links are jobs.
-DEFAULT_PORTALS = [
+# "feed:..." as the address: a public list of jobs, see bot/feeds.py - no browser, no login.
+FEEDS = [
+    {"name": "Arbeitnow (public list, Germany)", "enabled": True, "search_url": "feed:arbeitnow", "link_regex": "", "max_links": 15, "login_url": ""},
+    {"name": "Company job lists (Greenhouse, Lever, Personio ...)", "enabled": True, "search_url": "feed:companies", "link_regex": "", "max_links": 15, "login_url": ""},
+]
+DEFAULT_PORTALS = FEEDS + [
     {"name": "Web search: Personio jobs", "enabled": True,
      "search_url": "https://html.duckduckgo.com/html/?q=site%3Ajobs.personio.de+%22{keyword}%22+{location}",
      "link_regex": r"jobs\.personio\.(de|com)/job/\d+", "max_links": 15, "login_url": ""},
@@ -171,6 +176,15 @@ def ensure_defaults():
             if any(isinstance(p, dict) and "login_url" not in p for p in cur):
                 db.set_setting(k, [dict(p, login_url=known.get(p.get("name"), "")) if isinstance(p, dict) and "login_url" not in p else p
                                    for p in cur])
+
+
+    if not db.get_setting("feeds_added"):    # new with this version: added to your portals once (take them out and they stay out)
+        have = db.get_setting("portals")
+        if isinstance(have, list):
+            old = {p.get("search_url") for p in have if isinstance(p, dict)}
+            if any(f["search_url"] not in old for f in FEEDS):
+                db.set_setting("portals", [dict(f) for f in FEEDS if f["search_url"] not in old] + have)
+        db.set_setting("feeds_added", True)
 
 
 def get(key):

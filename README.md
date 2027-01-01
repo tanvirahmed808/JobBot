@@ -258,6 +258,12 @@ Form mein aisi cheez ho jo sirf aap kar sakte hain (file jo bot ke paas nahi, pa
 bharta hai, kuch bhejta nahi, tab khula chhorta hai aur agli job par jata hai. Stop dabane par bot ka browser aur ye tabs band ho jate hain;
 "Finish it myself" bhare hue jawab phir bhi dikhata hai.
 
+## Public job lists (LinkedIn ke baghair)
+
+Do naye portals ("Job portals" tab): "Arbeitnow" aur "Company job lists". Ye wo lists hain jo sites khud programs ke liye deti hain
+(Greenhouse, Lever, Personio, Recruitee): na login, na browser, aur har job seedha company ke apne form par. Jis company ka form bot ek
+dafa dekh le, us ki baqi jobs bhi agli dafa khud check hoti hain. Aap ke bare mein kuch nahi bheja jata, sirf list mangi jati hai.
+
 ## Bot "idle" ho jaye
 
 "idle: no new jobs" ka matlab band hona nahi: chuni hui countries aur muddat (maslan Germany, last 24 hours) ki saari jobs ho gayin, aur
