@@ -355,7 +355,7 @@ const RUN_LABELS = { dry_run:"Dry run: fill forms but do NOT submit", linkedin_e
   limit_external:"Daily limit on company sites and other portals: ticked = stop at the number below, not ticked = no limit (Easy Apply always keeps its own number)",
   external_daily_limit:"Applications per day on company sites and other portals (also jobs found on LinkedIn)", delay_min_sec:"Pause between applications: min seconds", delay_max_sec:"Pause between applications: max seconds",
   captcha_wait_minutes:"Minutes to wait for you to solve a captcha", stuck_keep_tab:"When the bot is stuck on a job: leave that page open in a tab for you and go on with the next job",
-  stuck_tabs_max:"How many of those tabs may stay open (oldest is closed first)", translate_questions:"Questions tab: show an English translation (sends the question text to an online translator)",discover_every_minutes:"Search for new jobs every (minutes)",
+  stuck_tabs_max:"How many of those tabs may stay open (oldest is closed first)", translate_questions:"Questions tab: show an English translation (sends the question text to an online translator)",discover_every_minutes:"Search for new jobs every (minutes)", search_pages:"Pages read of each LinkedIn search (1-10). More = more jobs, but also more pages opened at LinkedIn",
   search_pause_min_sec:"Pause between two LinkedIn searches: min seconds",
   search_pause_max_sec:"Pause between two LinkedIn searches: max seconds",
   code_wait_minutes:"A site e-mails me a security code: minutes the bot waits for me to type it on the Dashboard",
@@ -386,7 +386,7 @@ const RUN_LABELS = { dry_run:"Dry run: fill forms but do NOT submit", linkedin_e
   need_panel:"Dashboard: show \"Why jobs need you\", reason by reason, with Try again",
   show_report:"Dashboard: show \"What works\" (answers by place and by country)",
   mail_button:"Jobs: a \"Write e-mail\" button for companies that only take e-mail applications",
-  one_per_company:"One application per job: the same title at the same company (other city, posted twice) is applied to once",
+  one_per_company:"One application per job: the same title at the same company (other city, posted twice) is applied to once, and not opened again while the first one waits for you",
   review_below_percent:"My yes or no: a job that matches under this % is not applied to but put on a list for me to decide (0 = off)",
   skip_no_sponsorship:"Leave out jobs whose text says: no visa sponsorship / an existing work permit is required",
   skip_if_text:"Leave out jobs whose text contains one of these words or phrases (commas or lines)",
@@ -513,7 +513,7 @@ async function loadSettings() {
     ["Answer new questions by itself (from your Skills, CV and earlier answers - never guessed for permits, visa, citizenship, salary, consents)", ["auto_answer","auto_experience","auto_unclear","auto_years","auto_text"]],
     ["Which jobs to apply to", ["one_per_company","min_match_percent","review_below_percent","skip_no_sponsorship","min_salary_year","skip_old_jobs","blocked_companies","skip_if_text"]],
     ["CV and cover letter", ["tailor_cv","tailor_cover","cover_template"]],
-    ["Search", ["discover_every_minutes","search_pause_min_sec","search_pause_max_sec"]],
+    ["Search", ["discover_every_minutes","search_pages","search_pause_min_sec","search_pause_max_sec"]],
     ["When the bot is stuck", ["captcha_wait_minutes","code_wait_minutes","stuck_keep_tab","stuck_tabs_max","reopen_browser","watchdog_minutes","page_retries","own_model","self_learn","learn_from_me","auto_resume"]],
     ["Browser window", ["browser_channel","headless","dashboard_in_bot_window"]],
     ["Dashboard", ["need_panel","show_report","mail_button","followup_days"]],
@@ -685,6 +685,7 @@ function renderTargets(st) {
   const list = [["all", "Everything"], ["linkedin", "LinkedIn"]].concat((S.portals || []).filter(p => p.name).map(p => ["portal:" + p.name, p.name]));
   setHTML($("targets"), list.map(([t, label]) => `<button data-target="${esc(t)}" class="${st.running && st.target === t ? "primary" : ""}" ${st.running || st.busy_other ? "disabled" : ""} onclick="startBot(this.dataset.target)">${esc(label)}</button>`).join("")
     + (st.running ? `<span class="hint" style="margin:0">Running on: ${esc(targetName(st.target))}. Press Stop at the top to choose another.</span>` : "")); }
+async function searchNow() { const r = await api("/api/search_now", {}); toast(r.ok ? "The bot searches again within half a minute." : r.error || "Did not work."); refresh(); }
 async function stopBot() { await api("/api/stop", {}); refresh(); }
 async function addUrls() { const r = await api("/api/jobs/add", { urls: $("urls").value }); $("urlsMsg").textContent = `${r.added} added (${r.seen - r.added} already known)`; $("urls").value = ""; refresh(); }
 async function clearQueue() { const n = ((await api("/api/state")).counts || {}).new || 0; if (!n) return toast("The queue is empty already.");
@@ -938,6 +939,8 @@ async function refresh() {
   const lg = st.linkedin_guard || {}, lgAt = t => new Date(t * 1000).toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   if (lg.rests) banners += `<div class="banner"><b>LinkedIn warned.</b> ${esc(lg.why)}<br>The bot leaves LinkedIn alone until ${esc(lgAt(lg.until))}; the jobs stay in the queue. Look at LinkedIn yourself first. If everything is fine there: <button onclick="linkedinOk()">Go on, slowly</button></div>`;
   else if (lg.slow) banners += `<div class="hint" style="margin:0 0 10px">LinkedIn warned earlier: the bot works slowly there until ${esc(lgAt(lg.slow_until))}.</div>`;
+  if (st.running && st.idle_until) { const ps = (S.search || {}).run_countries || [], hs = savedHours();
+    banners += `<div class="banner">All jobs found for <b>${esc(ps.length ? ps.join(", ") : "all countries")}, last ${hs % 24 ? hs + " hours" : hs / 24 === 1 ? "24 hours" : hs / 24 + " days"}</b> are done. The bot is not stopped: next search at <b>${esc(new Date(st.idle_until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</b>. <button onclick="searchNow()">Search now</button><br>For more jobs choose more countries or a longer time next to Start: the bot then searches at once.</div>`; }
   if (!st.files.cv_path) banners += `<div class="banner">No CV file found. Upload it under "Profile & answers" before starting.</div>`;
   if (S.run && S.run.dry_run) banners += `<div class="banner">Dry run is ON: forms are filled but nothing is submitted. Turn it off under "Settings" when you are happy with how the bot fills forms.</div>`;
   if (st.captcha_jobs) banners += `<div class="banner">${st.captcha_jobs} job(s) are filled and stopped at a captcha. <button onclick="openJobs('captcha')">Show them</button></div>`;

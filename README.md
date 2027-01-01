@@ -258,6 +258,12 @@ Form mein aisi cheez ho jo sirf aap kar sakte hain (file jo bot ke paas nahi, pa
 bharta hai, kuch bhejta nahi, tab khula chhorta hai aur agli job par jata hai. Stop dabane par bot ka browser aur ye tabs band ho jate hain;
 "Finish it myself" bhare hue jawab phir bhi dikhata hai.
 
+## Bot "idle" ho jaye
+
+"idle: no new jobs" ka matlab band hona nahi: chuni hui countries aur muddat (maslan Germany, last 24 hours) ki saari jobs ho gayin, aur
+bot agli search ka intezar karta hai. Dashboard batata hai kab. "Search now" foran search karta hai. Zyada jobs ke liye zyada countries ya
+lambi muddat chunein: chalte bot par bhi foran lagta hai. Settings: "Search for new jobs every", "Pages read of each LinkedIn search".
+
 ## Sawal cancel karna
 
 Questions tab mein har khule sawal ke saath "Cancel" (ya sab ke liye "Cancel all"): sawal dobara nahi poochha jata aur jo job us ka

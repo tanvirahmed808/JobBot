@@ -396,6 +396,25 @@ def discover(page, search, status, stop, easy_only=True):
 
     # "_queue": a discover.Queue of the runner - stop when enough jobs wait, and go on there the next time
     queue, n = search.get("_queue"), -1
+
+    def put(found, at):
+        """Adds these jobs. False when enough wait: the rest is kept and comes first the next time, without asking LinkedIn again."""
+        nonlocal added
+        for i, j in enumerate(found):
+            if queue and queue.no_easy and j["badge"] == "easy":
+                continue    # today's Easy Apply is used up: it would only lie in the queue
+            if queue and queue.full("linkedin", at):
+                queue.left["spare"] = found[i:]
+                return False
+            jid = db.add_job(j["url"], j["source"], j["title"], j["company"], j["country"])
+            if jid:
+                added += 1
+                if j["badge"]:   # what the list says before the job is opened - the bot's own model learns what it is worth
+                    db.x("UPDATE jobs SET badge=? WHERE id=?", (j["badge"], jid))
+        return True
+
+    if queue and not put(queue.left.pop("spare", None) or [], queue.at("linkedin")):
+        return added
     for country in search.get("countries", []):
         for kw in search.get("keywords", []):
             n += 1
@@ -449,15 +468,24 @@ def discover(page, search, status, stop, easy_only=True):
                         say("new0", f"LinkedIn's new search page showed no list of jobs the bot can read ({len(boxes)} found, it ended at {here[:160]}) - using the old search address", "warn")
                         continue
                     new_worked = True
-                    try:   # one more page of the list, when there is one
-                        if page.evaluate(NEXT_JS):
+                    try:   # the next pages of the list, as long as they bring jobs about your search words
+                        for _ in range(max(1, int(search.get("_pages") or 2)) - 1):
+                            if stop.is_set() or not page.evaluate(NEXT_JS):
+                                break
                             page.wait_for_timeout(random.randint(3500, 6500) if SEARCH_PAUSE[1] else 800)
                             for _ in range(8):
                                 page.mouse.move(350, 500)
                                 page.mouse.wheel(0, 1600)
                                 page.wait_for_timeout(random.randint(900, 1800) if SEARCH_PAUSE[1] else 100)
+                            if GUARD["on"]:
+                                look(page)
                             ids = {c["id"] for c in boxes}
-                            boxes += [c for c in page.evaluate(CARDS_JS) if c.get("kind") == "new" and c["id"] not in ids]
+                            more = [c for c in page.evaluate(CARDS_JS) if c.get("kind") == "new" and c["id"] not in ids]
+                            boxes += more
+                            if not any(real_title(c["title"]) and (inc or about(c["title"], search.get("keywords"))) for c in more):
+                                break
+                    except Warned:
+                        raise
                     except Exception as e:
                         if "has been closed" in str(e):
                             raise
@@ -474,6 +502,7 @@ def discover(page, search, status, stop, easy_only=True):
                         new_first = False   # the old address works where the new one did not: use only the old one for the rest of this round
                     if "f_TPR" not in here:
                         say("tpr", "LinkedIn dropped the time filter from the old search address", "warn")
+                ready = []
                 for c in cards:
                     if c["applied"]:
                         continue
@@ -489,17 +518,12 @@ def discover(page, search, status, stop, easy_only=True):
                     # (the old address has LinkedIn's own filter for it)
                     if kind == "new" and links.remote_for(search, country) and not re.search(REMOTE_RX, (c.get("text") or "") + " " + c["title"], re.I):
                         continue
-                    if queue:
-                        if queue.no_easy and re.search(r"Easy Apply|Einfach bewerben", c.get("text") or ""):
-                            continue    # today's Easy Apply is used up: it would only lie in the queue
-                        if queue.full("linkedin", n):
-                            return added
-                    jid = db.add_job(f"https://www.linkedin.com/jobs/view/{c['id']}/", source, c["title"], c["company"], country)
-                    if jid:
-                        added += 1
-                        text = c.get("text") or ""
-                        if text:   # what the list says before the job is opened - the bot's own model learns what it is worth
-                            db.x("UPDATE jobs SET badge=? WHERE id=?", ("easy" if re.search(r"Easy Apply|Einfach bewerben", text) else "none", jid))
+                    text = c.get("text") or ""
+                    ready.append({"url": f"https://www.linkedin.com/jobs/view/{c['id']}/", "source": source, "title": c["title"], "company": c["company"], "country": country,
+                                  "badge": "" if not text else "easy" if re.search(r"Easy Apply|Einfach bewerben", text) else "none"})
+                # the new page is read to its end by now: after these jobs the next search is due, not this one again
+                if not put(ready, n + 1 if kind == "new" else n):
+                    return added
     return added
 
 def apply(page, job, profile, skills, run, status):

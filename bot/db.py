@@ -460,12 +460,14 @@ def title_key(title):
     return re.sub(r"[^a-z0-9äöüß+#.]+", " ", t).strip()
 
 
-def same_job(job):
-    """The id of an application already sent for the same title at the same company (another city, posted twice), or None."""
+def same_job(job, left=False):
+    """The id of an application already sent for the same title at the same company (another city, posted twice), or None.
+    left=True: of such a job that was left for you instead (needs you, waits for your answer)."""
     t, c = title_key(job.get("title")), re.sub(r"\s+", " ", str(job.get("company") or "")).strip().lower()
     if len(t) < 6 or len(c) < 2:
         return None
-    rows = q("SELECT id, title FROM jobs WHERE status='applied' AND id<>? AND LOWER(TRIM(company))=?", (job["id"], c))
+    which = "('needs_you','needs_answer')" if left else "('applied')"
+    rows = q(f"SELECT id, title FROM jobs WHERE status IN {which} AND id<>? AND LOWER(TRIM(company))=?", (job["id"], c))
     return next((r["id"] for r in rows if title_key(r["title"]) == t), None)
 
 

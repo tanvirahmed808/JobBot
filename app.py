@@ -423,7 +423,7 @@ def api_state():
     outcomes = {r["outcome"]: r["n"] for r in db.q("SELECT outcome, COUNT(*) n FROM jobs WHERE status='applied' AND IFNULL(outcome,'')<>'' GROUP BY outcome")}
     waiting = db.q("SELECT COUNT(*) n FROM jobs WHERE status='applied' AND IFNULL(outcome,'')='' AND applied_at IS NOT NULL AND applied_at<?", (followup_before(),))[0]["n"]
     at_captcha = db.q("SELECT COUNT(*) n FROM jobs WHERE status='needs_you' AND note LIKE ? AND " + SHOWN, (CAPTCHA_NOTE,))[0]["n"]
-    return jsonify(review=db.q("SELECT COUNT(*) n FROM jobs WHERE status='review'")[0]["n"], report=report(), learned=db.learned(12), improvements=db.improvements(40), trend=brain.trend(), brain=brain.stats(), need_groups=need_groups(), by_country=country_counts(), applied_places=place_counts(sent), captcha_jobs=at_captcha, outcomes=outcomes, followup=waiting, queue_cleared=len(cleared_jobs()), hidden=hidden_counts(), running=mine, busy_other=runner.state["running"] and not mine,
+    return jsonify(review=db.q("SELECT COUNT(*) n FROM jobs WHERE status='review'")[0]["n"], report=report(), learned=db.learned(12), improvements=db.improvements(40), trend=brain.trend(), brain=brain.stats(), need_groups=need_groups(), by_country=country_counts(), applied_places=place_counts(sent), captcha_jobs=at_captcha, outcomes=outcomes, followup=waiting, queue_cleared=len(cleared_jobs()), hidden=hidden_counts(), idle_until=runner.state["idle_until"] if mine else 0, running=mine, busy_other=runner.state["running"] and not mine,
                    status=runner.state["status"] if mine else "stopped", counts=counts,
                    target=runner.state["target"] if mine else "all", login_wait=runner.state["login_wait"] if mine else "", code_wait=forms.CODE["want"] if mine else "",
                    pending_questions=pending, files=files, setup_done=bool(db.get_setting("setup_done")),
@@ -731,6 +731,15 @@ def api_code():
 def api_linkedin_ok():
     """LinkedIn warned and the bot stays away from it; you looked at LinkedIn yourself and say: go on."""
     runner.guard_clear()
+    return jsonify(ok=True)
+
+
+@app.post("/api/search_now")
+def api_search_now():
+    """The bot has nothing left to do and waits for the next search: do not wait."""
+    if runner.state["user_id"] != session["uid"] or not runner.state["running"]:
+        return jsonify(ok=False, error="The bot is not running: press Start."), 400
+    runner.state["search_now"] = True
     return jsonify(ok=True)
 
 

@@ -64,6 +64,7 @@ DEFAULT_RUN = {
     "stuck_tabs_max": 8,          # at most this many such tabs stay open; the oldest is closed first
     "translate_questions": True,  # Questions tab: English under each question (its text goes to an online translator)
     "discover_every_minutes": 120,
+    "search_pages": 5,            # pages read of each LinkedIn search in the first round; later rounds read 2 (1-10)
     "browser_channel": "chrome",  # "chrome" = your installed Chrome, "chromium" = bundled
     "headless": False,
     "search_pause_min_sec": 8, "search_pause_max_sec": 20,   # wait between two LinkedIn searches

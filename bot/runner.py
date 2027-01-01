@@ -14,7 +14,7 @@ from . import answers, ats, brain, config, db, discover, forms, linkedin, mailbo
 # "linkedin" = LinkedIn only, "portal:<name>" = that one job portal only.
 # Every user has an own bot with an own browser: all of this exists once per user (see db.PerUser).
 state = db.PerUser(lambda: {"running": False, "status": "stopped", "thread": None, "linkedin_limit_day": None, "easy_limit_day": None, "li_lost": False, "user_id": None,
-                            "target": "all", "login_wait": "", "debug_port": None, "beat": 0.0, "kicked": None, "gen": 0})
+                            "target": "all", "login_wait": "", "debug_port": None, "idle_until": 0, "search_now": False, "beat": 0.0, "kicked": None, "gen": 0})
 _me = threading.local()   # the bot thread knows which start of the bot it belongs to
 
 
@@ -490,7 +490,17 @@ def _apply_one(page, job, run):
             raise tailor.NotForYou(f"'{hit}' is on your list of companies not to apply to")
         twin = db.same_job(job) if run.get("one_per_company", True) and job["source"] != "manual" else None
         if twin:
-            raise tailor.NotForYou(f"the same job at this company was applied to already (job #{twin}) - one application per job")
+            e = tailor.NotForYou(f"the same job at this company was applied to already (job #{twin}) - one application per job")
+            e.unopened = True
+            raise e
+        # the same job under a second link, and the first one is open for you already: not the same page once more -
+        # unless you sent this one back yourself, or its questions are answered now
+        if run.get("one_per_company", True) and job["source"] != "manual" and not (job.get("note") or "").strip():
+            twin = db.same_job(job, left=True)
+            if twin:
+                e = tailor.NotForYou(f"the same job at this company is with you already (job #{twin}) - its page is not opened a second time")
+                e.unopened = True
+                raise e
         mod = linkedin if job["source"].startswith("linkedin") else ats
         if mod is linkedin:
             easy_ok, ext_ok = day_left(run)
@@ -508,6 +518,8 @@ def _apply_one(page, job, run):
     except tailor.NotForYou as e:
         db.set_job(job["id"], status="skipped", note=str(e))
         db.log(f"SKIPPED: {label} - {e}")
+        if getattr(e, "unopened", False):
+            return "twin"
     except forms.NeedAnswers as e:
         gone = db.cancelled(e.qids)
         if gone:   # you do not want to be asked this: the form is filled as far as it goes and stays open for you
@@ -624,6 +636,8 @@ def pause_after(result, status_now, source, run):
     low = int(run.get("delay_min_sec", 25))
     if source.startswith("linkedin") and slowly(run):
         return random.randint(max(low, SLOW_PAUSE[0]), max(low, SLOW_PAUSE[1], int(run.get("delay_max_sec", 70))))
+    if result == "twin":
+        return 1      # no page was opened at all
     if result == "review" or status_now == "skipped":
         return random.randint(5, 10)
     if status_now in ("needs_you", "needs_answer", "failed", "new") or source == "linkedin_external":
@@ -916,6 +930,14 @@ def search_pause(run):
     return lo, max(lo, num("search_pause_max_sec", 20))
 
 
+def search_pages(run):
+    """Setting "search_pages": how many pages of each LinkedIn search are read."""
+    try:
+        return max(1, min(10, int(run.get("search_pages", 5))))
+    except (TypeError, ValueError):
+        return 5
+
+
 def _session(p):
     """One browser window, from opening it until Stop. Raises when the window goes away."""
     run = config.get("run")
@@ -934,6 +956,7 @@ def _session(p):
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         _open_dashboard(ctx, run)
         last_discover, li_ready, parked, logged_in, places, left = 0, False, [], set(), None, {}
+        rounds, kind = 0, None     # finished rounds of searching with this choice; the choice: how old the jobs may be, remote only
         if state["target"] != "all":
             db.log(f"this run works on one target only: {state['target'].replace('portal:', '')}")
         while not stop_event.is_set():
@@ -946,8 +969,13 @@ def _session(p):
                 if places is not None or only:
                     db.log("countries: " + (", ".join(only) + " only - jobs of other countries stay in the queue" if only else "all"))
                 if places is not None:
-                    last_discover, left = 0, {}
+                    last_discover, left, rounds = 0, {}, 0
                 places = only
+            now_kind = (discover.hours_of(search), bool(search.get("remote_only")))
+            if now_kind != kind or state["search_now"]:     # another choice while the bot runs, or "Search now": not in an hour, now
+                if kind is not None:
+                    last_discover, left, rounds = 0, {}, 0
+                kind, state["search_now"] = now_kind, False
             learn_from_tabs(run)   # before tabs are closed: what you did in them
             if run.get("own_model", True):
                 try:
@@ -980,7 +1008,9 @@ def _session(p):
             if not first_apply and time.time() - last_discover > int(run.get("discover_every_minutes", 120)) * 60:
                 found = 0
                 queue = discover.Queue(lambda: _next_job(run, target, search, count=True), queue_max(run), left, no_easy=not day_left(run)[0])
-                search = dict(search, _queue=queue)
+                # the first round reads the lists deep, the rounds after it only look for what is new
+                search = dict(search, _queue=queue, _pages=search_pages(run) if not rounds else min(2, search_pages(run)))
+                state["idle_until"] = 0
                 try:
                     if use_li and left.get("linkedin") != "done":
                         li_ready = linkedin.ensure_login(page, status, stop_event)
@@ -1013,6 +1043,7 @@ def _session(p):
                     db.log(f"{queue_max(run)} jobs wait now (setting \"Jobs in the queue at most\"): applying to them first, then the search goes on where it stopped")
                 else:
                     last_discover = time.time()
+                    rounds += 1
                     left.clear()
                 # a portal was renamed while it was being searched: the jobs found under its old name follow it
                 for old, new in config.renamed_portals(portals, config.get("portals")).items():
@@ -1033,10 +1064,12 @@ def _session(p):
                     continue
             if not job:
                 status("LinkedIn warned: the bot leaves it alone until " + time.strftime("%d.%m. %H:%M", time.localtime(guard()["until"])) + ", the jobs stay in the queue"
-                       if rests(run) else "idle: no new jobs (waiting for next discovery, new links, or your answers)")
+                       if rests(run) else "idle: no new jobs - all that were found are done. The bot is not stopped: next search at "
+                       + time.strftime("%H:%M", time.localtime(last_discover + int(run.get("discover_every_minutes", 120)) * 60)))
+                state["idle_until"] = 0 if rests(run) else last_discover + int(run.get("discover_every_minutes", 120)) * 60
                 _sleep(30)
                 continue
-            db.working_on["job"] = job["id"]
+            db.working_on["job"], state["idle_until"] = job["id"], 0
             before = db.q("SELECT MAX(id) m FROM improvements")[0]["m"] or 0
             if run.get("own_model", True):
                 try:
